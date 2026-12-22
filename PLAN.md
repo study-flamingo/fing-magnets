@@ -69,23 +69,30 @@ L_reg  = λ · (1/K) Σ_k (|m_k| / m_ref)²         (prefers weak magnets, λ = 
 L      = L_data + L_reg          reported fit = 100 · (1 − √L_data) %
 ```
 
-`m_ref = |b|_rms · h³ / (2C)` with `C = μ0/4π` and `h` the workspace half-extent; `m_ref` is the moment of a dipole
-that produces roughly the target RMS field at workspace scale, so `λ` is scale-free.
+`m_ref = |b|_rms · r_ref³ / (2C)` with `C = μ0/4π` and `r_ref` the weighted RMS distance of the targets from their
+centroid (≥ 1 mm); `m_ref` is the moment of a dipole that produces roughly the target RMS field across the target
+region, so `λ` is scale-free.
 
-**Solver.**
+**Solver.** (Full derivation and measurements: `docs/physics.md` §5.)
 
-1. **Greedy matching-pursuit initialisation.** Add dipoles one at a time: sample ~72 candidate positions in the
-   workspace, and for each candidate solve the 3×3 least-squares problem for the dipole moment that best cancels
-   the current residual. Keep the best candidate. This gives a strong starting configuration in milliseconds and
-   makes small budgets usable without any optimisation.
-2. **Projected Adam.** Jointly refine all `6K` parameters (position + moment vector of each magnet) with analytic
-   gradients and per-group learning rates (positions in metres, moments in A·m²), cosine decay, positions clamped
-   to the workspace, softened dipole kernel so gradients stay finite near targets. The softened kernel is only the
-   optimiser's working model; final metrics and the scene use the exact field.
+1. **Greedy matching-pursuit initialisation.** Add dipoles one at a time: sample 72 candidate positions in the
+   workspace, and for each candidate solve the (damped) 3×3 least-squares problem for the dipole moment that best
+   cancels the current residual. Keep the best candidate. This gives a strong starting configuration in
+   milliseconds and makes small budgets usable without any optimisation.
+2. **Variable-projection refinement.** For fixed positions the moments are linear in the field, so they are
+   re-solved exactly at every step (a `3K × 3K` normal system); only the `3K` positions remain as search
+   variables. Positions move by normalised steepest descent with analytic gradients (envelope theorem) and
+   backtracking line search, clamped to the workspace, under a Plummer-softened dipole kernel (ε = 2 mm) so
+   gradients stay finite near targets. The softened kernel is only the optimiser's working model; final metrics
+   and the scene use the exact field.
 3. **Multi-start.** Default 2 restarts with different seeds (different candidate samples → different greedy init);
    the lowest-loss run wins. Seeded RNG (mulberry32) → same inputs + seed reproduce the exact result.
 4. **Runs in a worker, chunked** (16 iterations per chunk with a macrotask yield) so progress streams ≈30×/s and
    the run can be cancelled at a chunk boundary. Best-so-far parameters are what the UI animates.
+
+*History:* ADR-0003 originally proposed Adam over all `6K` parameters. It was tried and abandoned — the solver
+made no progress from the greedy start because positions (metres) and moments (A·m²) are badly scaled for one
+global step size. Exact moment re-solve (variable projection) replaced it; see ADR-0003 "amendments".
 
 **Known limits, stated in the UI copy.**
 
@@ -125,6 +132,11 @@ the store. Details and rules: `AGENTS.md`.
 
 ## 6. Milestones
 
+v0 was exercised in the browser on 2026-12-22 (Chrome, 1440×900): orbit drag, click-select, gizmo drag, probe
+readout, coil add and inspector sliders, target drawing by drag, Dipole and Uniform patterns, solver run
+(99.8 % / 82.0 % fits), Apply to Sandbox, keyboard `G` / `R` / `Esc` / `0`, field-line toggle. Console clean
+apart from a synthetic-pointer artefact of the test harness.
+
 ### M0 — Foundations ✅ 2026-12-22
 
 - [x] Git repo, `AGENTS.md`, `PLAN.md`, ADRs 0001–0003, physics notes, precedents, third-party notes.
@@ -142,7 +154,7 @@ the store. Details and rules: `AGENTS.md`.
       worker, debounced.
 - [x] Probe: hover a point on the plane, read `|B|` and components live.
 - [x] Forces and torques between objects (dipole approximation, labelled), force arrows in the scene.
-- [x] Workspace box, floor grid, camera presets / reset view.
+- [x] Workspace box, floor grid, reset view (animated, key `0`).
 - [ ] Analytic extended bodies: sphere, cuboid, cylinder (Magpylib formulas + attribution + reference tests).
 - [ ] Slice heatmap on the target plane; field-line seed control (per object, add/remove).
 - [ ] Undo / redo; save / load scene (localStorage + URL hash); screenshot export.
@@ -169,13 +181,13 @@ the store. Details and rules: `AGENTS.md`.
 
 ## 7. Performance budgets
 
-| Path | Budget | v0 measured (2026-12-22, see docs/physics.md) |
+| Path | Budget | v0 measured 2026-12-22 (details in docs/physics.md §7) |
 | --- | --- | --- |
-| Field-line recompute, default 2-magnet scene, density 14 | ≤ 150 ms end-to-end | filled in `docs/physics.md` |
-| Solver: 6 magnets, 96 targets, 2 restarts, 500 iterations | ≤ 1.5 s | filled in `docs/physics.md` |
-| Orbit / drag interaction | ~60 fps, no main-thread compute | eyeballed in browser; line rebuilds are debounced |
-| Probe | < 1 ms per pointer move | single-point superposition on main thread |
-| Bundle (gzip) | ≤ 700 KB initial JS | `npm run build` report |
+| Field-line trace, default 2-magnet scene, 14–16 seeds/source | ≤ 150 ms | 0.4 ms (node), 822 vertices; coil scene 25.5 ms |
+| Solver: 6 magnets, 96 targets, 2 restarts, 500 iterations | ≤ 1.5 s | 97 ms (node, 80.4 % fit); 202–369 ms wall in the browser worker (25 targets) |
+| Orbit / drag interaction | ~60 fps, no main-thread compute | verified in browser; field-line rebuilds debounced 140 ms |
+| Probe | < 1 ms per pointer move | 2.7 µs per point (2 dipoles + 1 coil) |
+| Bundle | ≤ 700 KB gzip JS | 242 KB gzip JS + 4 KB CSS + 13 KB worker |
 
 ## 8. Testing strategy
 
@@ -186,8 +198,8 @@ the store. Details and rules: `AGENTS.md`.
 - **Browser (manual via Hermes browser tool for now):** load the app, orbit, drag objects, toggle probe/field lines,
   draw targets, run a fit, apply to Sandbox, check console and visuals. Playwright smoke tests come with M1's
   save/load work.
-- **Benchmarks:** `npm run bench` (vitest bench or a small node script) prints the numbers that go into §7 and
-  `docs/physics.md`.
+- **Benchmarks:** `tests/sim/perf.test.ts` (part of `npm test`) measures the budgeted paths and prints the numbers
+  that go into §7 and `docs/physics.md` (`npx vitest run tests/sim/perf.test.ts --disableConsoleIntercept`).
 
 ## 9. Risks and mitigations
 
@@ -220,4 +232,5 @@ the store. Details and rules: `AGENTS.md`.
 - [ADR-0002](docs/decisions/0002-physics-model.md) — Physics: magnetostatic superposition of analytic sources, SI
   core, dipole + segmented loops in v0, Magpylib closed forms in M1, dipoles for forces.
 - [ADR-0003](docs/decisions/0003-inverse-solver.md) — Inverse solver: target samples, normalised loss + L2
-  regularisation, greedy matching-pursuit init → projected Adam, seeded multi-start, streamed and cancellable.
+  regularisation, greedy matching-pursuit init → variable-projection position refinement (exact moment re-solve,
+  backtracking line search), seeded multi-start, streamed and cancellable. Amended: Adam was tried and dropped.

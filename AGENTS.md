@@ -64,7 +64,7 @@ Changing one of these is the owner's decision (Joel), not yours.
 | Mode | The user does | The system does |
 | --- | --- | --- |
 | **Sandbox** | Adds a magnet or coil, drags / rotates it, edits moment, current, radius, turns | Compiles objects into sources, traces combined field lines, shows a live probe readout, computes forces and torques between objects |
-| **Design** | Defines target field vectors on a plane (drags arrows, or generates a pattern), picks a magnet budget, runs the fit | Solver places up to *N* dipoles (greedy matching-pursuit init → projected Adam, multi-start), streams progress, reports fit and residual; **Apply to Sandbox** moves the solution into the scene |
+| **Design** | Defines target field vectors on a plane (drags arrows, or generates a pattern), picks a magnet budget, runs the fit | Solver places up to *N* dipoles (greedy matching-pursuit init → positions refined with the moments re-solved exactly, multi-start), streams progress, reports fit and residual; **Apply to Sandbox** moves the solution into the scene |
 
 Geometry conventions:
 

@@ -6,20 +6,21 @@ Updated 2026-12-22. Keep in sync when a dependency is added or code is ported (A
 
 | Package | Version | License | Used for |
 | --- | --- | --- | --- |
-| [three](https://github.com/mrdoob/three.js) | ~0.188 | MIT | WebGL2 scene, controls, lines, instancing |
-| [react](https://github.com/facebook/react) / react-dom | ^19.3 | MIT | 2D UI chrome |
-| [zustand](https://github.com/pmndrs/zustand) | ^5.1 | MIT | Application store |
+| [three](https://github.com/mrdoob/three.js) (`three/addons/*`: OrbitControls, TransformControls, LineSegments2, RoundedBoxGeometry) | 0.188.0 | MIT | WebGL2 scene, controls, fat lines, instancing |
+| [react](https://github.com/facebook/react) / react-dom | 19.3.1 | MIT | 2D UI chrome |
+| [zustand](https://github.com/pmndrs/zustand) | 5.1.1 | MIT | Application store |
 
 ## Development dependencies
 
 | Package | Version | License | Used for |
 | --- | --- | --- | --- |
-| [vite](https://github.com/vitejs/vite) | ^8.4 | MIT | Dev server and build |
-| [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react) | ^6.4 | MIT | React fast refresh / JSX transform |
-| [typescript](https://github.com/microsoft/TypeScript) | ^7.1 | Apache-2.0 | Type checking |
-| [vitest](https://github.com/vitest-dev/vitest) | ^5.1 | MIT | Unit tests |
-| [@types/three](https://github.com/DefinitelyTyped/DefinitelyTyped) | ~0.188 | MIT | Three.js types |
-| @types/react, @types/react-dom | ^19 | MIT | React types |
+| [vite](https://github.com/vitejs/vite) | 8.4.5 | MIT | Dev server and build |
+| [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react) | 6.4.0 | MIT | React fast refresh / JSX transform |
+| [typescript](https://github.com/microsoft/TypeScript) | 7.1.2 (native compiler) | Apache-2.0 | Type checking |
+| [vitest](https://github.com/vitest-dev/vitest) | 5.1.2 | MIT | Unit tests, performance guards |
+| [@types/three](https://github.com/DefinitelyTyped/DefinitelyTyped) | 0.188.0 | MIT | Three.js types |
+| @types/react 19.3.4, @types/react-dom | 19 | MIT | React types |
+| @types/node | 24.19.5 | MIT | Node APIs in tests (fs, path) |
 
 No runtime code from third parties is vendored in `src/` at v0. CDN scripts, external fonts, analytics and remote
 assets are prohibited (AGENTS.md rule 7).

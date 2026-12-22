@@ -31,17 +31,17 @@ Requires Node 24+ (built and tested on Node 24.1, Windows 11 / git-bash).
 | Sandbox | Add objects | **+ Magnet**, **+ Coil** in the left panel |
 | Sandbox | Field lines, probe, forces | Toggles in the top bar; with Probe on, move the pointer over the middle plane |
 | Design | Add targets | **Draw** tool: drag on the plane (drag direction = field direction, drag length = field strength), or pick a pattern |
-| Design | Fit magnets | Set the budget, press **Run fit**; watch the loss curve; **Re-roll** for another seed; **Apply to Sandbox** to explore the result |
+| Design | Fit magnets | Set the budget, press **Run fit**; watch the fit rise; the dice button re-rolls with a new seed; **Apply to Sandbox** to explore the result |
 | Top bar | Reset view | The "Reset view" button (or press `0`) |
 
 ## How it works, in one paragraph
 
 Everything is magnetostatics by superposition. A magnet is a point dipole `m` (A·m²); a coil is a circular loop
 (× turns) whose field is summed from 48 straight Biot–Savart segments. Field lines are RK4-integrated along the
-combined B field in a Web Worker and drawn as one fat-line batch with a log-|B| colour map and direction cones of
-the field. The Design solver builds magnets greedily (least-squares moment at candidate positions) and then refines
-all positions and moments with projected Adam, seeded and multi-start; it reports `fit = 100 (1 − √(Σ|B−b|²/Σ|b|²))`
-and RMS error. Details: [docs/physics.md](docs/physics.md).
+combined B field in a Web Worker and drawn as one fat-line batch with a log-|B| colour map and direction cones. The
+Design solver builds magnets greedily (least-squares moment at candidate positions) and then refines the positions
+with the moments re-solved exactly at every step (variable projection, backtracking line search), seeded and
+multi-start; it reports `fit = 100 (1 − √(Σ|B−b|²/Σ|b|²))` and RMS error. Details: [docs/physics.md](docs/physics.md).
 
 ## Docs
 
@@ -54,5 +54,7 @@ and RMS error. Details: [docs/physics.md](docs/physics.md).
 
 ## Status
 
-v0 (2026-12-22): both modes work on the dipole + loop model. Next: analytic extended magnets, target editing,
-constraints, slice heatmap, save/load. See [PLAN.md](PLAN.md) §6.
+v0 (2026-12-22): both modes work and were exercised in the browser on the dipole + loop model — orbit, select,
+gizmo drag, probe, force readout, coil editing, drawn targets, Dipole / Uniform / Radial / Vortex patterns, solver
+with streamed progress, apply-to-sandbox. Next: analytic extended magnets (sphere / cuboid / cylinder), target
+editing, constraints, slice heatmap, save/load. See [PLAN.md](PLAN.md) §6.
