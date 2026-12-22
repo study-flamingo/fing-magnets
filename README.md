@@ -83,3 +83,7 @@ localStorage with JSON export/import; field lines, probe, forces; a slice window
 an optional painted plane in 3D. Design has targets, patterns, the seeded solver, solution panel and apply. Next:
 target editing, constraints, solver topology moves, scene save/load, and (later stages) soft materials and
 dynamics. See [PLAN.md](PLAN.md) §6.
+
+## License
+
+CC0 1.0 Universal (public-domain dedication) — see [LICENSE](LICENSE).

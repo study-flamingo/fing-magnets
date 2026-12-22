@@ -1,6 +1,7 @@
 {
   "name": "fing-magnets",
   "private": true,
+  "license": "CC0-1.0",
   "version": "0.1.0",
   "type": "module",
   "description": "F-ing Magnets! (How Do They Work?) — browser-based 3D magnetic field studio: sandbox, real magnet bodies, slice view and inverse design",
