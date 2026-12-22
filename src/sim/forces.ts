@@ -1,5 +1,5 @@
 import { C_DIPOLE } from './constants';
-import { addDipoleField, addLoopField } from './field';
+import { addSourceField } from './field';
 import { sourceCenter, sourceMoment } from './sources';
 import type { Source } from './sources';
 import { cross, dot, sub } from './vec';
@@ -45,9 +45,10 @@ export interface Interaction {
 /**
  * Net magnetic force, torque and orientation energy on `sources[index]` due to all other sources.
  *
- * Model: exact dipole–dipole pair forces for dipoles; a current loop is represented by its equivalent dipole
- * moment at its centre (N I π R² n̂) for both the force and the torque (far-field approximation, labelled in UI).
- * The external field used for torque and energy is evaluated exactly per source kind.
+ * Model: every source is represented by its equivalent dipole moment at its centre — exact for dipoles,
+ * N I π R² n̂ for a coil, J·V/μ0 for a magnetised body — so the force is the dipole–dipole expression (a far-field
+ * approximation for extended bodies and coils, labelled in the UI). The external field used for torque and energy
+ * is evaluated with each source's own field model.
  */
 export function interactionOn(sources: readonly Source[], index: number): Interaction {
   const a = sources[index];
@@ -66,9 +67,7 @@ export function interactionOn(sources: readonly Source[], index: number): Intera
     fx += f[0];
     fy += f[1];
     fz += f[2];
-    const r = sub(xa, xb);
-    if (b.kind === 'dipole') addDipoleField(bExt, b.moment, r);
-    else addLoopField(bExt, b, xa);
+    addSourceField(bExt, b, xa);
   }
   const torque = cross(ma, bExt);
   const energy = -dot(ma, bExt) || 0; // normalise −0 to 0

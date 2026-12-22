@@ -81,6 +81,40 @@ export function approxEqual(a: Vec3, b: Vec3, tol = 1e-9): boolean {
   return Math.abs(a[0] - b[0]) <= tol && Math.abs(a[1] - b[1]) <= tol && Math.abs(a[2] - b[2]) <= tol;
 }
 
+/** A rotated orthonormal frame in world space: the images of the local X, Y and Z axes. */
+export type Frame = [Vec3, Vec3, Vec3];
+
+/**
+ * Orthonormal frame [X, Y, Z] (right-handed, X × Y = Z) whose Y axis is `axis` and whose X/Z axes are twisted
+ * by `roll` radians about Y. With `axis = +Y` and `roll = 0` this is the world frame.
+ */
+export function frameFromAxis(axis: Vec3, roll = 0): Frame {
+  const d = normalize(axis);
+  if (!(len(d) > 0.5)) return [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  const helper: Vec3 = Math.abs(d[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+  const u0 = normalize(cross(helper, d));
+  const w0 = cross(d, u0);
+  const c = Math.cos(roll);
+  const s = Math.sin(roll);
+  const X: Vec3 = [c * w0[0] + s * u0[0], c * w0[1] + s * u0[1], c * w0[2] + s * u0[2]];
+  const Z: Vec3 = [c * u0[0] - s * w0[0], c * u0[1] - s * w0[1], c * u0[2] - s * w0[2]];
+  return [X, d, Z];
+}
+
+/** Local → world: v = X·vx + Y·vy + Z·vz for frame columns [X, Y, Z]. */
+export function frameToWorld(f: Frame, v: Vec3): Vec3 {
+  return [
+    f[0][0] * v[0] + f[1][0] * v[1] + f[2][0] * v[2],
+    f[0][1] * v[0] + f[1][1] * v[1] + f[2][1] * v[2],
+    f[0][2] * v[0] + f[1][2] * v[1] + f[2][2] * v[2],
+  ];
+}
+
+/** World → local: v = (X·w, Y·w, Z·w). */
+export function frameToLocal(f: Frame, v: Vec3): Vec3 {
+  return [dot(f[0], v), dot(f[1], v), dot(f[2], v)];
+}
+
 /**
  * Direction from azimuth θ (degrees, measured from +X toward +Z around Y) and elevation φ
  * (degrees, from the XZ plane toward +Y). Y-up, right-handed.

@@ -90,6 +90,53 @@ describe('traceFieldLines', () => {
     expect(between).toBeGreaterThan(0);
   });
 
+  it('threads around extended bodies without starting or ending inside them', () => {
+    const frame: [[number, number, number], [number, number, number], [number, number, number]] = [
+      [1, 0, 0],
+      [0, 1, 0],
+      [0, 0, 1],
+    ];
+    const bar: Source = {
+      kind: 'cuboid',
+      id: 'b',
+      position: [-0.05, 0, 0],
+      frame,
+      size: [0.02, 0.04, 0.01],
+      moment: [0, 4, 0],
+      polarization: 1.3,
+    };
+    const disc: Source = {
+      kind: 'cylinder',
+      id: 'k',
+      position: [0.06, 0, 0],
+      frame,
+      radius: 0.01,
+      height: 0.006,
+      moment: [0, 0.9, 0],
+      polarization: 1.3,
+    };
+    const set = traceFieldLines([bar, disc], { halfExtent: H, seedsPerSource: 12 });
+    expect(set.vertexCount).toBeGreaterThan(200);
+    expect(set.lines.length).toBeGreaterThanOrEqual(14);
+    const inBar = (x: number, y: number, z: number): boolean =>
+      Math.abs(x + 0.05) < 0.01 && Math.abs(y) < 0.02 && Math.abs(z) < 0.005;
+    const inDisc = (x: number, y: number, z: number): boolean =>
+      Math.abs(y) < 0.003 && (x - 0.06) * (x - 0.06) + z * z < 0.01 * 0.01;
+    let inside = 0;
+    let nearPole = 0;
+    for (let i = 0; i < set.vertexCount; i++) {
+      const x = set.positions[3 * i];
+      const y = set.positions[3 * i + 1];
+      const z = set.positions[3 * i + 2];
+      if (inBar(x, y, z) || inDisc(x, y, z)) inside++;
+      // a few vertices sit right above the bar's north pole (lines start at the surface there)
+      if (Math.abs(x + 0.05) < 0.015 && y > 0.02 && y < 0.045 && Math.abs(z) < 0.01) nearPole++;
+      expect(Number.isFinite(x + y + z)).toBe(true);
+    }
+    expect(inside).toBe(0);
+    expect(nearPole).toBeGreaterThan(0);
+  });
+
   it('works with coils as well as dipoles', () => {
     const sources: Source[] = [
       { kind: 'loop', id: 'c', position: [0, 0, 0], axis: [0, 1, 0], radius: 0.03, current: 5, turns: 10 },

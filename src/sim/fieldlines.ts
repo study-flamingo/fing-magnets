@@ -1,5 +1,5 @@
 import { fieldInto } from './field';
-import { isActiveSource, sourceMoment } from './sources';
+import { isActiveSource, isInsideBody, sourceBodyRadius, sourceMoment } from './sources';
 import type { Source } from './sources';
 import { clamp, dist, normalize } from './vec';
 import type { Vec3 } from './vec';
@@ -47,8 +47,10 @@ const B_MIN = 1e-12; // T — below this the direction is meaningless
  * nested "loop sizes" (r_max log-spaced from just outside the seed sphere to the workspace edge), so a single
  * dipole produces the familiar family of nested loops instead of a ball of tiny curls.
  *
- * Lines stop at the workspace margin (1.3 · h), on entering the capture radius around any dipole centre, at
- * `maxSteps`, or at `maxLength`. Coil centres are not capture points: field lines pass through the loop's hole.
+ * Lines stop at the workspace margin (1.3 · h), on entering the capture radius around any dipole centre, on
+ * entering the body of a cuboid / cylinder magnet, at `maxSteps`, or at `maxLength`. Coil centres are not capture
+ * points: field lines pass through the loop's hole. Seeds around an extended body sit on a sphere that encloses
+ * it (1.3 × its bounding radius) so no line starts inside the material.
  * Pure and deterministic: same sources + options → identical output.
  */
 export function traceFieldLines(sources: readonly Source[], options: FieldLineOptions): FieldLineSet {
@@ -65,13 +67,20 @@ export function traceFieldLines(sources: readonly Source[], options: FieldLineOp
 
   const active = sources.filter(isActiveSource);
   const centers = active.map((s) => s.position);
-  // Only point dipoles have a singular centre worth absorbing lines at.
+  // Only point dipoles have a singular centre worth absorbing lines at; extended bodies absorb them geometrically.
   const captureCenters: Vec3[] = [];
-  for (const s of active) if (s.kind === 'dipole') captureCenters.push(s.position);
+  const bodies: Source[] = [];
+  for (const s of active) {
+    if (s.kind === 'dipole') captureCenters.push(s.position);
+    else if (s.kind === 'cuboid' || s.kind === 'cylinder') bodies.push(s);
+  }
 
   const insideCapture = (p: Vec3): boolean => {
     for (let c = 0; c < captureCenters.length; c++) {
       if (dist(p, captureCenters[c]) < captureRadius) return true;
+    }
+    for (let b = 0; b < bodies.length; b++) {
+      if (isInsideBody(bodies[b], p)) return true;
     }
     return false;
   };
@@ -180,8 +189,14 @@ export function traceFieldLines(sources: readonly Source[], options: FieldLineOp
       axis[0] * u[1] - axis[1] * u[0],
     ];
 
-    // Coil seeds sit outside the wire ring; dipoles use the plain seed radius.
-    const r0 = src.kind === 'loop' ? Math.max(seedRadius, src.radius * 1.35) : seedRadius;
+    // Coil seeds sit outside the wire ring; extended bodies get a sphere that encloses them; dipoles use the
+    // plain seed radius.
+    const r0 =
+      src.kind === 'loop'
+        ? Math.max(seedRadius, src.radius * 1.35)
+        : src.kind === 'dipole'
+          ? seedRadius
+          : Math.max(seedRadius, 1.3 * sourceBodyRadius(src));
     const rLo = Math.max(0.3 * h, 2.0 * r0);
     const rHi = Math.max(1.2 * h, rLo * 1.5);
     for (let k = 0; k < seeds; k++) {

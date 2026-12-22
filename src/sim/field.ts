@@ -1,7 +1,7 @@
 import { C_DIPOLE, LOOP_SEGMENTS } from './constants';
-import { normalize } from './vec';
+import { frameToLocal, frameToWorld, normalize } from './vec';
 import type { Vec3 } from './vec';
-import type { LoopSource, Source } from './sources';
+import type { CuboidSource, CylinderSource, LoopSource, Source } from './sources';
 
 /**
  * Adds the field of an ideal point dipole with moment `m` (A·m²), observed at offset `r = p − x` (m),
@@ -116,12 +116,236 @@ export function addLoopField(out: Vec3, s: LoopSource, p: Vec3): void {
   }
 }
 
+// ---------------------------------------------------------------------------------------------- closed-form bodies
+//
+// The cuboid and axially magnetised cylinder fields below are ports of the Magpylib core routines
+// (https://github.com/magpylib/magpylib, BSD-3-Clause, © Silicon Austria Labs / Magpylib developers):
+//   cuboid   — magnetic surface-charge expression (Yang 1990; Engel-Herbert & Hesjedal 2005; Camacho 2013) with the
+//              bottom-quadrant symmetry mapping of Cichon (IEEE Sensors J. 19, 2509, 2019).
+//   cylinder — Derby, Am. J. Phys. 78, 229 (2010), evaluated with Bulirsch's cel() elliptic integral
+//              (Numer. Math. 13, 305, 1969).
+// Both work in a local frame with the magnetisation along local +Y and return B (not H) everywhere, including
+// inside the body. Verified against brute-force references in tests/sim/bodies.test.ts.
+
+/** Bulirsch's complete elliptic integral cel(kc, p, c, s). Scalar, converges in a handful of iterations. */
+export function bulirschCel(kc: number, p: number, c: number, s: number): number {
+  if (kc === 0) return NaN;
+  if (p > 0) {
+    p = Math.sqrt(p);
+    s /= p;
+  } else {
+    const f0 = kc * kc;
+    let q = 1 - f0;
+    const g = 1 - p;
+    const f = f0 - p;
+    q *= s - c * p;
+    p = Math.sqrt(f / g);
+    c = (c - s) / g;
+    s = -q / (g * g * p) + c * p;
+  }
+  let em = 1;
+  let qc = Math.abs(kc);
+  let kk = qc;
+  for (let iter = 0; iter < 64; iter++) {
+    const g = kk / p;
+    const cNew = c + s / p;
+    const sNew = 2 * (s + c * g);
+    c = cNew;
+    s = sNew;
+    p += g;
+    const gPrev = em;
+    em += qc;
+    if (!(Math.abs(gPrev - qc) > gPrev * 1e-8)) break;
+    qc = 2 * Math.sqrt(kk);
+    kk = em * qc;
+  }
+  return ((Math.PI / 2) * (s + c * em)) / (em * (em + p));
+}
+
+/**
+ * Adds the local-frame B field (T) of an axially magnetised cylinder (axis = local Y, centred on the origin,
+ * polarisation `j` tesla along +Y) at local point (x, y, z) into `out`. Non-finite edge points are skipped.
+ */
+export function cylinderFieldLocal(out: Vec3, x: number, y: number, z: number, radius: number, height: number, j: number): void {
+  const z0 = height / 2 / radius;
+  const rho = Math.hypot(x, z);
+  const r = rho / radius;
+  const zz = y / radius;
+  const zph = zz + z0;
+  const zmh = zz - z0;
+  const dpr = 1 + r;
+  const dmr = 1 - r;
+  const sq1 = Math.sqrt(zph * zph + dpr * dpr);
+  const sq0 = Math.sqrt(zmh * zmh + dpr * dpr);
+  const k1 = Math.sqrt((zph * zph + dmr * dmr) / (zph * zph + dpr * dpr));
+  const k0 = Math.sqrt((zmh * zmh + dmr * dmr) / (zmh * zmh + dpr * dpr));
+  const gamma = dmr / dpr;
+  let br = (bulirschCel(k1, 1, 1, -1) / sq1 - bulirschCel(k0, 1, 1, -1) / sq0) / Math.PI;
+  const bz = (1 / dpr) * ((zph * bulirschCel(k1, gamma * gamma, 1, gamma)) / sq1 - (zmh * bulirschCel(k0, gamma * gamma, 1, gamma)) / sq0) / Math.PI;
+  br *= j;
+  const by = bz * j;
+  if (!(Number.isFinite(br) && Number.isFinite(by))) return;
+  if (rho < 1e-14) {
+    out[1] += by;
+    return;
+  }
+  out[0] += (br * x) / rho;
+  out[1] += by;
+  out[2] += (br * z) / rho;
+}
+
+function sqrtPlusSigned(q: number, rad: number, transverseSquared: number): number {
+  return q < 0 ? transverseSquared / (rad - q) : rad + q;
+}
+
+/**
+ * Adds the local-frame B field (T) of a homogeneously magnetised cuboid (centred on the origin, full sides
+ * sx × sy × sz along local X, Y, Z, polarisation j = (jx, jy, jz) tesla) at local point (x, y, z) into `out`.
+ * Non-finite points on edges/corners are skipped.
+ */
+export function cuboidFieldLocal(
+  out: Vec3,
+  px: number,
+  py: number,
+  pz: number,
+  sx: number,
+  sy: number,
+  sz: number,
+  jx: number,
+  jy: number,
+  jz: number,
+): void {
+  const a = sx / 2;
+  const b = sy / 2;
+  const c = sz / 2;
+  // Map the observer into the "bottom quadrant" (x ≤ 0, y ≤ 0, z ≤ 0) where the logs and atan2 stay well conditioned.
+  let x = px;
+  let y = py;
+  let z = pz;
+  let fx = 1;
+  let fy = 1;
+  let fz = 1;
+  if (x < 0) {
+    x = -x;
+    fx = -1;
+  }
+  if (y > 0) {
+    y = -y;
+    fy = -1;
+  }
+  if (z > 0) {
+    z = -z;
+    fz = -1;
+  }
+  const ax0 = 1, ax1 = fx, ax2 = fx;
+  const ay0 = 1, ay1 = fy, ay2 = 1;
+  const az0 = 1, az1 = 1, az2 = fz;
+  const qs = (i: number, j: number): number => {
+    const ax = i === 0 ? ax0 : i === 1 ? ax1 : ax2;
+    const ay = i === 0 ? ay0 : i === 1 ? ay1 : ay2;
+    const az = i === 0 ? az0 : i === 1 ? az1 : az2;
+    const bx = j === 0 ? ax0 : j === 1 ? ax1 : ax2;
+    const by = j === 0 ? ay0 : j === 1 ? ay1 : ay2;
+    const bz = j === 0 ? az0 : j === 1 ? az1 : az2;
+    return ax * bx * ay * by * az * bz;
+  };
+
+  const xma = x - a;
+  const xpa = x + a;
+  const ymb = y - b;
+  const ypb = y + b;
+  const zmc = z - c;
+  const zpc = z + c;
+  const xma2 = xma * xma;
+  const xpa2 = xpa * xpa;
+  const ymb2 = ymb * ymb;
+  const ypb2 = ypb * ypb;
+  const zmc2 = zmc * zmc;
+  const zpc2 = zpc * zpc;
+
+  const mmm = Math.sqrt(xma2 + ymb2 + zmc2);
+  const pmp = Math.sqrt(xpa2 + ymb2 + zpc2);
+  const pmm = Math.sqrt(xpa2 + ymb2 + zmc2);
+  const mmp = Math.sqrt(xma2 + ymb2 + zpc2);
+  const mpm = Math.sqrt(xma2 + ypb2 + zmc2);
+  const ppp = Math.sqrt(xpa2 + ypb2 + zpc2);
+  const ppm = Math.sqrt(xpa2 + ypb2 + zmc2);
+  const mpp = Math.sqrt(xma2 + ypb2 + zpc2);
+
+  const ff2x =
+    Math.log(sqrtPlusSigned(xma, mmm, ymb2 + zmc2) * (xpa + ppm) * (xpa + pmp) * sqrtPlusSigned(xma, mpp, ypb2 + zpc2)) -
+    Math.log((xpa + pmm) * sqrtPlusSigned(xma, mpm, ypb2 + zmc2) * sqrtPlusSigned(xma, mmp, ymb2 + zpc2) * (xpa + ppp));
+  const ff2y =
+    Math.log((-ymb + mmm) * sqrtPlusSigned(-ypb, ppm, xpa2 + zmc2) * (-ymb + pmp) * sqrtPlusSigned(-ypb, mpp, xma2 + zpc2)) -
+    Math.log((-ymb + pmm) * sqrtPlusSigned(-ypb, mpm, xma2 + zmc2) * (-ymb + mmp) * sqrtPlusSigned(-ypb, ppp, xpa2 + zpc2));
+  const ff2z =
+    Math.log((-zmc + mmm) * (-zmc + ppm) * sqrtPlusSigned(-zpc, pmp, xpa2 + ymb2) * sqrtPlusSigned(-zpc, mpp, xma2 + ypb2)) -
+    Math.log((-zmc + pmm) * (-zmc + mpm) * sqrtPlusSigned(-zpc, mmp, xma2 + ymb2) * sqrtPlusSigned(-zpc, ppp, xpa2 + ypb2));
+
+  const ff1x =
+    Math.atan2(ymb * zmc, xma * mmm) - Math.atan2(ymb * zmc, xpa * pmm) - Math.atan2(ypb * zmc, xma * mpm) + Math.atan2(ypb * zmc, xpa * ppm) -
+    Math.atan2(ymb * zpc, xma * mmp) + Math.atan2(ymb * zpc, xpa * pmp) + Math.atan2(ypb * zpc, xma * mpp) - Math.atan2(ypb * zpc, xpa * ppp);
+  const ff1y =
+    Math.atan2(xma * zmc, ymb * mmm) - Math.atan2(xpa * zmc, ymb * pmm) - Math.atan2(xma * zmc, ypb * mpm) + Math.atan2(xpa * zmc, ypb * ppm) -
+    Math.atan2(xma * zpc, ymb * mmp) + Math.atan2(xpa * zpc, ymb * pmp) + Math.atan2(xma * zpc, ypb * mpp) - Math.atan2(xpa * zpc, ypb * ppp);
+  const ff1z =
+    Math.atan2(xma * ymb, zmc * mmm) - Math.atan2(xpa * ymb, zmc * pmm) - Math.atan2(xma * ypb, zmc * mpm) + Math.atan2(xpa * ypb, zmc * ppm) -
+    Math.atan2(xma * ymb, zpc * mmp) + Math.atan2(xpa * ymb, zpc * pmp) + Math.atan2(xma * ypb, zpc * mpp) - Math.atan2(xpa * ypb, zpc * ppp);
+
+  const bx = jx * ff1x * qs(0, 0) + jy * ff2z * qs(1, 0) + jz * ff2y * qs(2, 0);
+  const by = jx * ff2z * qs(0, 1) + jy * ff1y * qs(1, 1) - jz * ff2x * qs(2, 1);
+  const bz = jx * ff2y * qs(0, 2) - jy * ff2x * qs(1, 2) + jz * ff1z * qs(2, 2);
+  const inv = 1 / (4 * Math.PI);
+  if (!(Number.isFinite(bx) && Number.isFinite(by) && Number.isFinite(bz))) return;
+  out[0] += bx * inv;
+  out[1] += by * inv;
+  out[2] += bz * inv;
+}
+
+function localPoint(s: CuboidSource | CylinderSource, p: Vec3): Vec3 {
+  return frameToLocal(s.frame, [p[0] - s.position[0], p[1] - s.position[1], p[2] - s.position[2]]);
+}
+
+/** Adds the field of a uniformly magnetised cuboid into `out` (T). */
+export function addCuboidField(out: Vec3, s: CuboidSource, p: Vec3): void {
+  const [lx, ly, lz] = localPoint(s, p);
+  const b: Vec3 = [0, 0, 0];
+  // Local polarisation is (0, J, 0): the moment points along local +Y.
+  cuboidFieldLocal(b, lx, ly, lz, s.size[0], s.size[1], s.size[2], 0, s.polarization, 0);
+  if (b[0] === 0 && b[1] === 0 && b[2] === 0) return;
+  const w = frameToWorld(s.frame, b);
+  out[0] += w[0];
+  out[1] += w[1];
+  out[2] += w[2];
+}
+
+/** Adds the field of an axially magnetised cylinder into `out` (T). */
+export function addCylinderField(out: Vec3, s: CylinderSource, p: Vec3): void {
+  const [lx, ly, lz] = localPoint(s, p);
+  const b: Vec3 = [0, 0, 0];
+  cylinderFieldLocal(b, lx, ly, lz, s.radius, s.height, s.polarization);
+  if (b[0] === 0 && b[1] === 0 && b[2] === 0) return;
+  const w = frameToWorld(s.frame, b);
+  out[0] += w[0];
+  out[1] += w[1];
+  out[2] += w[2];
+}
+
 /** Adds the field of one source at point `p` into `out` (T). */
 export function addSourceField(out: Vec3, s: Source, p: Vec3): void {
-  if (s.kind === 'dipole') {
-    addDipoleField(out, s.moment, [p[0] - s.position[0], p[1] - s.position[1], p[2] - s.position[2]]);
-  } else {
-    addLoopField(out, s, p);
+  switch (s.kind) {
+    case 'dipole':
+      addDipoleField(out, s.moment, [p[0] - s.position[0], p[1] - s.position[1], p[2] - s.position[2]]);
+      break;
+    case 'loop':
+      addLoopField(out, s, p);
+      break;
+    case 'cuboid':
+      addCuboidField(out, s, p);
+      break;
+    case 'cylinder':
+      addCylinderField(out, s, p);
+      break;
   }
 }
 
