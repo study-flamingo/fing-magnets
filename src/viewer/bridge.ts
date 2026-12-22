@@ -23,6 +23,15 @@ function forceArrowsFor(objects: readonly SceneObject[]): ForceArrow[] {
 export function attachBridge(viewport: Viewport, store: Store): () => void {
   let prev: AppState | null = null;
 
+  const applySlice = (s: AppState): void => {
+    const sl = s.slice;
+    if (sl.open && sl.result && sl.rgba) {
+      viewport.setSliceOverlay({ result: sl.result, rgba: sl.rgba, show3d: sl.show3d, streamlines: sl.streamlines });
+    } else {
+      viewport.setSliceOverlay(null);
+    }
+  };
+
   const apply = (s: AppState): void => {
     if (prev === null) {
       // Full initial sync.
@@ -35,6 +44,7 @@ export function attachBridge(viewport: Viewport, store: Store): () => void {
       viewport.setProbeVisible(s.view.probe);
       viewport.setProbe(s.probe);
       viewport.setForces(s.view.forces && s.mode === 'sandbox' ? forceArrowsFor(s.objects) : null);
+      applySlice(s);
       prev = s;
       return;
     }
@@ -66,6 +76,7 @@ export function attachBridge(viewport: Viewport, store: Store): () => void {
     if (s.view.forces !== p.view.forces || s.objects !== p.objects || s.mode !== p.mode) {
       viewport.setForces(s.view.forces && s.mode === 'sandbox' ? forceArrowsFor(s.objects) : null);
     }
+    if (s.slice !== p.slice) applySlice(s);
     prev = s;
   };
 

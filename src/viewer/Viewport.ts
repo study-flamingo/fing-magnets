@@ -10,6 +10,8 @@ import type { GizmoMode, Tool } from '../model/store';
 import { addDipoleField } from '../sim/field';
 import type { FieldLineSet } from '../sim/fieldlines';
 import type { MagnetSolution, TargetSample } from '../sim/inverse';
+import { sliceBasis } from '../sim/slice';
+import type { SliceResult } from '../sim/slice';
 import { clamp } from '../sim/vec';
 import type { Vec3 } from '../sim/vec';
 import { ArrowBatch } from './arrows';
@@ -57,6 +59,18 @@ function fieldFromMagnets(magnets: readonly MagnetSolution[], p: Vec3): Vec3 {
   return b;
 }
 
+export interface SliceOverlay {
+  result: SliceResult;
+  rgba: Uint8ClampedArray;
+  show3d: boolean;
+  streamlines: boolean;
+}
+
+const _bx = new THREE.Vector3();
+const _by = new THREE.Vector3();
+const _bz = new THREE.Vector3();
+const _bMat = new THREE.Matrix4();
+
 function disposeChildren(group: THREE.Group): void {
   for (const child of [...group.children]) {
     group.remove(child);
@@ -94,6 +108,8 @@ export class Viewport {
   private readonly planeGroup = new THREE.Group();
   private planeKind: TargetPlane = 'xz';
   private planeVisible = false;
+  private readonly sliceGroup = new THREE.Group();
+  private sliceTexture: THREE.DataTexture | null = null;
 
   private mode: 'sandbox' | 'design' = 'sandbox';
   private tool: Tool = 'select';
@@ -166,6 +182,7 @@ export class Viewport {
     this.scene.add(boxEdges);
 
     this.scene.add(this.objectRoot);
+    this.scene.add(this.sliceGroup);
     this.scene.add(this.fieldLayer.group);
     this.scene.add(this.planeGroup);
 
@@ -319,6 +336,95 @@ export class Viewport {
 
   setFieldLines(set: FieldLineSet | null): void {
     this.fieldLayer.update(set);
+  }
+
+  /**
+   * Slice overlay: a heat-mapped plane (texture from the worker RGBA, flipped to UV order) with an outline, plus
+   * optional in-plane streamlines as thin lines slightly in front of the plane. `null` hides everything.
+   */
+  setSliceOverlay(overlay: SliceOverlay | null): void {
+    disposeChildren(this.sliceGroup);
+    this.sliceTexture?.dispose();
+    this.sliceTexture = null;
+    if (!overlay || !overlay.show3d) return;
+    const { result, rgba } = overlay;
+    const res = result.resolution;
+    const h = result.halfExtent;
+    const { e1, e2, normal } = sliceBasis(result.axis);
+    const cx = normal[0] * result.offset;
+    const cy = normal[1] * result.offset;
+    const cz = normal[2] * result.offset;
+
+    // Row 0 of the RGBA buffer is the top of the 2D view (v = +h); DataTexture row 0 is uv v = 0 (v = −h).
+    const row = res * 4;
+    const flipped = new Uint8Array(rgba.length);
+    for (let j = 0; j < res; j++) {
+      flipped.set(rgba.subarray((res - 1 - j) * row, (res - j) * row), j * row);
+    }
+    const tex = new THREE.DataTexture(flipped, res, res, THREE.RGBAFormat, THREE.UnsignedByteType);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearFilter;
+    tex.generateMipmaps = false;
+    tex.needsUpdate = true;
+    this.sliceTexture = tex;
+
+    _bx.set(e1[0], e1[1], e1[2]);
+    _by.set(e2[0], e2[1], e2[2]);
+    _bz.set(normal[0], normal[1], normal[2]);
+    _bMat.makeBasis(_bx, _by, _bz);
+    const quat = new THREE.Quaternion().setFromRotationMatrix(_bMat);
+
+    const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2 * h, 2 * h), mat);
+    mesh.position.set(cx, cy, cz);
+    mesh.quaternion.copy(quat);
+    mesh.renderOrder = 1;
+    this.sliceGroup.add(mesh);
+
+    const borderPts: THREE.Vector3[] = [];
+    for (const [su, sv] of [
+      [-1, -1],
+      [1, -1],
+      [1, 1],
+      [-1, 1],
+    ] as const) {
+      borderPts.push(new THREE.Vector3(su * h * e1[0] + sv * h * e2[0], su * h * e1[1] + sv * h * e2[1], su * h * e1[2] + sv * h * e2[2]));
+    }
+    const border = new THREE.LineLoop(
+      new THREE.BufferGeometry().setFromPoints(borderPts),
+      new THREE.LineBasicMaterial({ color: 0x7fdcff, transparent: true, opacity: 0.5, depthWrite: false }),
+    );
+    border.position.set(cx, cy, cz);
+    border.quaternion.copy(quat);
+    border.renderOrder = 1.2;
+    this.sliceGroup.add(border);
+
+    if (overlay.streamlines && result.lineRanges.length > 0) {
+      let segCount = 0;
+      for (const l of result.lineRanges) segCount += Math.max(0, l.count - 1);
+      const arr = new Float32Array(segCount * 6);
+      const off = 0.0009;
+      let o = 0;
+      for (const l of result.lineRanges) {
+        for (let j = l.start; j < l.start + l.count - 1; j++) {
+          for (const k of [j, j + 1]) {
+            arr[o++] = result.streamlines[3 * k] + normal[0] * off;
+            arr[o++] = result.streamlines[3 * k + 1] + normal[1] * off;
+            arr[o++] = result.streamlines[3 * k + 2] + normal[2] * off;
+          }
+        }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+      const lines = new THREE.LineSegments(
+        g,
+        new THREE.LineBasicMaterial({ color: 0xe9f5ff, transparent: true, opacity: 0.66, depthWrite: false, blending: THREE.AdditiveBlending }),
+      );
+      lines.frustumCulled = false;
+      lines.renderOrder = 1.4;
+      this.sliceGroup.add(lines);
+    }
   }
 
   setMode(mode: 'sandbox' | 'design'): void {
@@ -613,6 +719,8 @@ export class Viewport {
     }
     for (const g of this.objectGroups.values()) disposeObjectGroup(g);
     disposeChildren(this.planeGroup);
+    disposeChildren(this.sliceGroup);
+    this.sliceTexture?.dispose();
     this.scene.traverse((node) => {
       const mesh = node as THREE.Mesh;
       if (mesh.geometry) mesh.geometry.dispose();

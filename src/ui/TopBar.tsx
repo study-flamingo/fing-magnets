@@ -8,6 +8,8 @@ export function TopBar() {
   const setMode = useStore((s) => s.setMode);
   const view = useStore((s) => s.view);
   const setView = useStore((s) => s.setView);
+  const sliceOpen = useStore((s) => s.slice.open);
+  const setSlice = useStore((s) => s.setSlice);
 
   return (
     <header className="topbar">
@@ -16,8 +18,8 @@ export function TopBar() {
           <Icon name="magnet" size={18} />
         </span>
         <span className="brand-text">
-          <span className="brand-name">Fing Magnets</span>
-          <span className="brand-sub">magnetostatics studio</span>
+          <span className="brand-name">F-ing Magnets!</span>
+          <span className="brand-sub">(How Do They Work?)</span>
         </span>
       </div>
 
@@ -55,6 +57,13 @@ export function TopBar() {
               <Icon name="bolt" size={15} /> <span className="chip-label">Forces</span>
             </ToggleChip>
           ) : null}
+          <ToggleChip
+            active={sliceOpen}
+            onClick={() => setSlice({ open: !sliceOpen })}
+            title="Slice view: field map on a cut plane"
+          >
+            <Icon name="slice" size={15} /> <span className="chip-label">Slice</span>
+          </ToggleChip>
         </div>
         <button
           type="button"

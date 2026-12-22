@@ -1,7 +1,13 @@
 import type { FieldLineOptions, FieldLineSet } from '../sim/fieldlines';
 import type { SolveProgress, SolveResult, TargetSample } from '../sim/inverse';
 import type { Source } from '../sim/sources';
+import type { SliceOptions, SliceResult } from '../sim/slice';
 import type { SolveRequestOptions, WorkerRequest, WorkerResponse } from './protocol';
+
+export interface SliceOutcome {
+  result: SliceResult;
+  rgba: Uint8ClampedArray;
+}
 
 export type SolveOutcome =
   | { status: 'done'; result: SolveResult }
@@ -40,6 +46,10 @@ export class ComputeClient {
         this.pending.delete(msg.id);
         p.resolve(msg.result);
         break;
+      case 'slice':
+        this.pending.delete(msg.id);
+        p.resolve({ result: msg.result, rgba: msg.rgba } satisfies SliceOutcome);
+        break;
       case 'solve-progress':
         p.onProgress?.(msg.progress);
         break;
@@ -63,6 +73,15 @@ export class ComputeClient {
     return new Promise<FieldLineSet>((resolve, reject) => {
       this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
       const req: WorkerRequest = { id, kind: 'fieldlines', sources, options };
+      this.ensure().postMessage(req);
+    });
+  }
+
+  slice(sources: Source[], options: SliceOptions): Promise<SliceOutcome> {
+    const id = this.seq++;
+    return new Promise<SliceOutcome>((resolve, reject) => {
+      this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
+      const req: WorkerRequest = { id, kind: 'slice', sources, options };
       this.ensure().postMessage(req);
     });
   }

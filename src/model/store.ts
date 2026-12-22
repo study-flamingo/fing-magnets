@@ -5,12 +5,15 @@ import { effectiveMagnets } from '../sim/inverse';
 import type { MagnetSolution, SolveProgress, SolveResult, TargetSample } from '../sim/inverse';
 import { randomSeed } from '../sim/rng';
 import type { Source } from '../sim/sources';
-import { clampVec, dist, normalize } from '../sim/vec';
+import type { SliceAxis, SliceResult } from '../sim/slice';
+import { clamp, clampVec, dist, normalize } from '../sim/vec';
 import type { Vec3 } from '../sim/vec';
 import { compute } from '../workers/client';
 import { makePattern } from './patterns';
 import type { PatternKind, TargetPlane } from './patterns';
-import { compileSources, WORKSPACE_HALF } from './scene';
+import { BUILTIN_PRESETS, loadUserPresets, newPresetId, persistUserPresets, presetToMagnet } from './presets';
+import type { UserPreset } from './presets';
+import { compileSources, magnetShape, objectBodySize, objectHeight, objectRadius, WORKSPACE_HALF } from './scene';
 import type { ObjectPatch, SceneObject } from './scene';
 
 export type Mode = 'sandbox' | 'design';
@@ -45,6 +48,27 @@ export interface ProbeState {
   field: Vec3;
 }
 
+/** Slice view: a plane cutting the workspace, sampled in the compute worker and painted in a 2D window + in 3D. */
+export interface SliceUiState {
+  open: boolean;
+  axis: SliceAxis;
+  /** Plane position along its normal (m). */
+  offset: number;
+  streamlines: boolean;
+  /** Show the painted plane in the 3D scene as well. */
+  show3d: boolean;
+  result: SliceResult | null;
+  /** RGBA pixels for `result` (built in the worker with the shared colour map). */
+  rgba: Uint8ClampedArray | null;
+  pending: boolean;
+}
+
+export type SlicePatch = Partial<Pick<SliceUiState, 'open' | 'axis' | 'offset' | 'streamlines' | 'show3d'>>;
+
+/** Samples per side of the slice heat map. */
+export const SLICE_RESOLUTION = 144;
+const SLICE_DEBOUNCE_MS = 120;
+
 export const MAX_BUDGET = 12;
 export const HISTORY_CAP = 240;
 const FIELD_LINE_DEBOUNCE_MS = 140;
@@ -63,6 +87,9 @@ export interface AppState {
   targetsRevision: number;
   targetPlane: TargetPlane;
   solver: SolverUiState;
+  slice: SliceUiState;
+  /** User-defined magnet presets (persisted in localStorage). */
+  userPresets: UserPreset[];
 
   setMode: (mode: Mode) => void;
   setTool: (tool: Tool) => void;
@@ -70,12 +97,17 @@ export interface AppState {
   select: (id: string | null) => void;
   addMagnet: (position?: Vec3) => void;
   addCoil: (position?: Vec3) => void;
+  addPreset: (presetId: string) => void;
+  saveSelectedAsPreset: (name: string) => string | null;
+  deleteUserPreset: (id: string) => void;
+  importUserPresets: (presets: UserPreset[]) => number;
   duplicateObject: (id: string) => void;
   removeObject: (id: string) => void;
   patchObject: (id: string, patch: ObjectPatch) => void;
   transformObject: (id: string, position: Vec3, direction: Vec3) => void;
   setView: (patch: Partial<ViewSettings>) => void;
   setProbe: (point: Vec3 | null) => void;
+  setSlice: (patch: SlicePatch) => void;
   setTargetPlane: (plane: TargetPlane) => void;
   addTarget: (position: Vec3, vector: Vec3) => void;
   removeLastTarget: () => void;
@@ -115,6 +147,9 @@ let fitSeq = 0;
 
 let linesSeq = 0;
 let linesTimer: ReturnType<typeof setTimeout> | null = null;
+
+let sliceSeq = 0;
+let sliceTimer: ReturnType<typeof setTimeout> | null = null;
 
 function freeSpot(objects: readonly SceneObject[]): Vec3 {
   if (objects.length === 0) return [0, 0, 0];
@@ -177,6 +212,54 @@ function scheduleFieldLines(): void {
   }, FIELD_LINE_DEBOUNCE_MS);
 }
 
+async function runSliceNow(): Promise<void> {
+  const s = useStore.getState();
+  if (!s.slice.open) {
+    if (s.slice.pending) useStore.setState({ slice: { ...s.slice, pending: false } });
+    return;
+  }
+  const seq = ++sliceSeq;
+  const sources = getSources(s.objects);
+  const { axis, offset, streamlines } = s.slice;
+  try {
+    const out = await compute.slice(sources, {
+      halfExtent: WORKSPACE_HALF,
+      plane: { axis, offset },
+      resolution: SLICE_RESOLUTION,
+      streamlines,
+    });
+    if (seq !== sliceSeq) return;
+    const cur = useStore.getState().slice;
+    if (!cur.open) return;
+    useStore.setState({ slice: { ...cur, result: out.result, rgba: out.rgba, pending: false } });
+  } catch (err) {
+    if (seq === sliceSeq) useStore.setState({ slice: { ...useStore.getState().slice, pending: false } });
+    console.warn('[slice]', err);
+  }
+}
+
+function scheduleSlice(immediate = false): void {
+  const s = useStore.getState();
+  if (!s.slice.open) return;
+  if (sliceTimer !== null) clearTimeout(sliceTimer);
+  if (!s.slice.pending) useStore.setState({ slice: { ...s.slice, pending: true } });
+  sliceTimer = setTimeout(
+    () => {
+      sliceTimer = null;
+      void runSliceNow();
+    },
+    immediate ? 0 : SLICE_DEBOUNCE_MS,
+  );
+}
+
+function cancelSliceTick(): void {
+  if (sliceTimer !== null) {
+    clearTimeout(sliceTimer);
+    sliceTimer = null;
+  }
+  sliceSeq++;
+}
+
 function probeUpdate(state: { probe: ProbeState | null; objects: SceneObject[] }, point: Vec3 | null): ProbeState | null {
   if (point === null) return null;
   return { point, field: fieldAt(getSources(state.objects), point) };
@@ -197,6 +280,7 @@ export const useStore = create<AppState>()((set, get) => {
     const s = get();
     set({ objects, probe: probeUpdate({ probe: s.probe, objects }, s.probe?.point ?? null), ...extra });
     scheduleFieldLines();
+    scheduleSlice();
   };
 
   return {
@@ -223,6 +307,17 @@ export const useStore = create<AppState>()((set, get) => {
       message: null,
       error: null,
     },
+    slice: {
+      open: false,
+      axis: 'y',
+      offset: 0,
+      streamlines: true,
+      show3d: true,
+      result: null,
+      rgba: null,
+      pending: false,
+    },
+    userPresets: loadUserPresets(),
 
     setMode: (mode) => {
       const s = get();
@@ -263,6 +358,56 @@ export const useStore = create<AppState>()((set, get) => {
       afterObjectsChanged([...s.objects, obj], { selectedId: id });
     },
 
+    addPreset: (presetId) => {
+      const s = get();
+      const preset = BUILTIN_PRESETS.find((p) => p.id === presetId) ?? s.userPresets.find((p) => p.id === presetId);
+      if (!preset) return;
+      const id = nextId('m');
+      const obj = presetToMagnet(preset, id, id.toUpperCase(), clampToWorkspace(freeSpot(s.objects)));
+      afterObjectsChanged([...s.objects, obj], { selectedId: id });
+    },
+
+    saveSelectedAsPreset: (name) => {
+      const s = get();
+      const o = s.objects.find((x) => x.id === s.selectedId);
+      const clean = name.trim().slice(0, 48);
+      if (!o || o.kind !== 'magnet' || !clean) return null;
+      const shape = magnetShape(o);
+      const preset: UserPreset = {
+        id: newPresetId(),
+        name: clean,
+        savedAt: new Date().toISOString(),
+        shape,
+        moment: Math.hypot(o.moment[0], o.moment[1], o.moment[2]),
+      };
+      if (shape === 'cuboid') preset.size = objectBodySize(o);
+      if (shape === 'cylinder' || shape === 'sphere') preset.radius = objectRadius(o);
+      if (shape === 'cylinder') preset.height = objectHeight(o);
+      const userPresets = [...s.userPresets, preset];
+      set({ userPresets });
+      persistUserPresets(userPresets);
+      return preset.id;
+    },
+
+    deleteUserPreset: (id) => {
+      const s = get();
+      const userPresets = s.userPresets.filter((p) => p.id !== id);
+      if (userPresets.length === s.userPresets.length) return;
+      set({ userPresets });
+      persistUserPresets(userPresets);
+    },
+
+    importUserPresets: (presets) => {
+      const s = get();
+      const byId = new Map(s.userPresets.map((p) => [p.id, p]));
+      const before = byId.size;
+      for (const p of presets) byId.set(p.id, p);
+      const userPresets = [...byId.values()];
+      set({ userPresets });
+      persistUserPresets(userPresets);
+      return userPresets.length - before;
+    },
+
     duplicateObject: (id) => {
       const s = get();
       const src = s.objects.find((o) => o.id === id);
@@ -270,7 +415,14 @@ export const useStore = create<AppState>()((set, get) => {
       const newId = nextId(src.kind === 'magnet' ? 'm' : 'c');
       const copy: SceneObject =
         src.kind === 'magnet'
-          ? { ...src, id: newId, name: newId.toUpperCase(), position: clampToWorkspace([src.position[0], src.position[1] + 0.04, src.position[2] + 0.04]), moment: [...src.moment] as Vec3 }
+          ? {
+              ...src,
+              id: newId,
+              name: newId.toUpperCase(),
+              position: clampToWorkspace([src.position[0], src.position[1] + 0.04, src.position[2] + 0.04]),
+              moment: [...src.moment] as Vec3,
+              size: src.size ? ([...src.size] as Vec3) : undefined,
+            }
           : { ...src, id: newId, name: `C${newId.slice(1)}`, position: clampToWorkspace([src.position[0], src.position[1] + 0.04, src.position[2] + 0.04]), axis: [...src.axis] as Vec3 };
       afterObjectsChanged([...s.objects, copy], { selectedId: newId });
     },
@@ -314,6 +466,7 @@ export const useStore = create<AppState>()((set, get) => {
       const probe = probeUpdate({ probe: s.probe, objects }, s.probe?.point ?? null);
       set({ objects, probe });
       scheduleFieldLines();
+      scheduleSlice();
     },
 
     setView: (patch) => {
@@ -330,6 +483,21 @@ export const useStore = create<AppState>()((set, get) => {
         return;
       }
       set({ probe: probeUpdate({ probe: s.probe, objects: s.objects }, clampVec(point, -1.3 * WORKSPACE_HALF, 1.3 * WORKSPACE_HALF)) });
+    },
+
+    setSlice: (patch) => {
+      const s = get();
+      const next: SliceUiState = { ...s.slice, ...patch };
+      next.offset = clamp(next.offset, -WORKSPACE_HALF, WORKSPACE_HALF);
+      set({ slice: next });
+      if (next.open) {
+        const needsCompute =
+          patch.open === true || patch.axis !== undefined || patch.offset !== undefined || patch.streamlines !== undefined;
+        if (needsCompute) scheduleSlice(patch.open === true);
+      } else if (patch.open === false) {
+        cancelSliceTick();
+        if (s.slice.pending) useStore.setState({ slice: { ...useStore.getState().slice, pending: false } });
+      }
     },
 
     setTargetPlane: (targetPlane) => {

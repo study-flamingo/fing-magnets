@@ -1,6 +1,7 @@
 import type { FieldLineOptions, FieldLineSet } from '../sim/fieldlines';
 import type { SolveOptions, SolveProgress, SolveResult, TargetSample } from '../sim/inverse';
 import type { Source } from '../sim/sources';
+import type { SliceOptions, SliceResult } from '../sim/slice';
 
 /** Worker message protocol. Every request carries an id; responses echo it back. */
 
@@ -26,7 +27,14 @@ export interface CancelSolveRequest {
   targetId: number;
 }
 
-export type WorkerRequest = FieldLinesRequest | SolveRequest | CancelSolveRequest;
+export interface SliceRequest {
+  id: number;
+  kind: 'slice';
+  sources: Source[];
+  options: SliceOptions;
+}
+
+export type WorkerRequest = FieldLinesRequest | SolveRequest | CancelSolveRequest | SliceRequest;
 
 export interface FieldLinesResponse {
   id: number;
@@ -52,6 +60,14 @@ export interface SolveCancelledResponse {
   progress: SolveProgress;
 }
 
+export interface SliceResponse {
+  id: number;
+  kind: 'slice';
+  result: SliceResult;
+  /** RGBA pixels (row-major, row 0 = top of the 2D view) built from result.magnitudes with the colour map. */
+  rgba: Uint8ClampedArray;
+}
+
 export interface ErrorResponse {
   id: number;
   kind: 'error';
@@ -63,4 +79,5 @@ export type WorkerResponse =
   | SolveProgressResponse
   | SolveDoneResponse
   | SolveCancelledResponse
+  | SliceResponse
   | ErrorResponse;

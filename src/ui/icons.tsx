@@ -18,7 +18,12 @@ export type IconName =
   | 'undo'
   | 'brush'
   | 'move'
-  | 'rotate';
+  | 'rotate'
+  | 'slice'
+  | 'save'
+  | 'close'
+  | 'download'
+  | 'upload';
 
 const STROKE: Partial<Record<IconName, ReactNode>> = {
   magnet: (
@@ -83,6 +88,22 @@ const STROKE: Partial<Record<IconName, ReactNode>> = {
       <path d="M20 4v5h-5" />
     </>
   ),
+  slice: (
+    <>
+      <rect x="4" y="4.5" width="16" height="15" rx="2.2" />
+      <path d="M4.5 14.6c3.2-2.6 6-3.8 8.4-3.8 3 0 5.2 1.6 6.8 3.6" />
+      <path d="M15.6 6.2v11.6" strokeDasharray="2 2.4" />
+    </>
+  ),
+  save: (
+    <>
+      <path d="M5 5.5h11.5L19 8v10.5H5z" />
+      <path d="M8.5 5.5V10h6.5V5.5M8.5 18.5v-5h7v5" />
+    </>
+  ),
+  close: <path d="M6 6l12 12M18 6 6 18" />,
+  download: <path d="M12 4v11M7.5 10.8 12 15.3l4.5-4.5M5 19.5h14" />,
+  upload: <path d="M12 15.5v-11M7.5 8.7 12 4.2l4.5 4.5M5 19.5h14" />,
 };
 
 const FILLED: Partial<Record<IconName, ReactNode>> = {

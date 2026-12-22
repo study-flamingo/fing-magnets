@@ -5,6 +5,7 @@ import { DesignPanel } from './DesignPanel';
 import { HintBar, ProbeHud } from './Hud';
 import { Inspector } from './Inspector';
 import { SandboxPanel } from './SandboxPanel';
+import { SlicePanel } from './SlicePanel';
 import { SolutionPanel } from './SolutionPanel';
 import { TopBar } from './TopBar';
 
@@ -13,6 +14,7 @@ export function App() {
   const mode = useStore((s) => s.mode);
   const selectedId = useStore((s) => s.selectedId);
   const objects = useStore((s) => s.objects);
+  const sliceOpen = useStore((s) => s.slice.open);
   const hasSelection = selectedId !== null && objects.some((o) => o.id === selectedId);
   const hasSolution = useStore((s) => s.solver.result !== null || s.solver.progressed !== null);
 
@@ -24,7 +26,7 @@ export function App() {
   }, []);
 
   return (
-    <div className="app">
+    <div className={`app${sliceOpen ? ' slice-open' : ''}`}>
       <div className="viewport" ref={containerRef} />
       <TopBar />
       <aside className="panel panel-left">{mode === 'sandbox' ? <SandboxPanel /> : <DesignPanel />}</aside>
@@ -38,6 +40,7 @@ export function App() {
           <SolutionPanel />
         </aside>
       ) : null}
+      {sliceOpen ? <SlicePanel /> : null}
       <ProbeHud />
       <HintBar />
     </div>

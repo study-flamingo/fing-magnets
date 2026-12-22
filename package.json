@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Browser-based 3D magnetic field studio: sandbox and inverse design",
+  "description": "F-ing Magnets! (How Do They Work?) — browser-based 3D magnetic field studio: sandbox, real magnet bodies, slice view and inverse design",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

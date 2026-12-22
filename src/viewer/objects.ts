@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { magnetHandleLength } from '../model/scene';
+import { magnetHandleLength, magnetShape, objectBodySize, objectHeight, objectRadius } from '../model/scene';
 import type { SceneObject } from '../model/scene';
-import { normalize } from '../sim/vec';
+import { frameFromAxis, normalize } from '../sim/vec';
 
 /** Objects are built in a local frame with the magnetic axis along +Y; the group quaternion orients them. */
 
@@ -55,10 +55,19 @@ function axisConeMaterial(): THREE.MeshBasicMaterial {
 /** Geometry-affecting signature: when it changes, the mesh children are rebuilt. */
 export function geometrySignature(obj: SceneObject): string {
   if (obj.kind === 'magnet') {
-    const m = Math.hypot(obj.moment[0], obj.moment[1], obj.moment[2]);
-    return `m:${m.toFixed(2)}`;
+    const shape = magnetShape(obj);
+    if (shape === 'dipole') {
+      const m = Math.hypot(obj.moment[0], obj.moment[1], obj.moment[2]);
+      return `dip:${m.toFixed(2)}`;
+    }
+    if (shape === 'sphere') return `sph:${objectRadius(obj).toFixed(4)}`;
+    if (shape === 'cuboid') {
+      const s = objectBodySize(obj);
+      return `box:${s[0].toFixed(4)}:${s[1].toFixed(4)}:${s[2].toFixed(4)}`;
+    }
+    return `cyl:${objectRadius(obj).toFixed(4)}:${objectHeight(obj).toFixed(4)}`;
   }
-  return `c:${obj.radius.toFixed(4)}:${obj.turns}`;
+  return `coil:${obj.radius.toFixed(4)}:${obj.turns}`;
 }
 
 function disposeGeometries(node: THREE.Object3D): void {
@@ -68,22 +77,48 @@ function disposeGeometries(node: THREE.Object3D): void {
   });
 }
 
+/** Two-tone magnet body: red north half above the centre, blue south half below (local +Y = north). */
+function addBodyHalves(group: THREE.Group, northGeo: THREE.BufferGeometry, southGeo: THREE.BufferGeometry, halfOffsetY: number): void {
+  const north = new THREE.Mesh(northGeo, magnetMaterial(NORTH_COLOR));
+  north.position.y = halfOffsetY;
+  const south = new THREE.Mesh(southGeo, magnetMaterial(SOUTH_COLOR));
+  south.position.y = -halfOffsetY;
+  group.add(north, south);
+}
+
 function populate(group: THREE.Group, obj: SceneObject): void {
   for (const child of [...group.children]) {
     group.remove(child);
     disposeGeometries(child);
   }
   if (obj.kind === 'magnet') {
-    const m = Math.hypot(obj.moment[0], obj.moment[1], obj.moment[2]);
-    const L = magnetHandleLength(m);
-    const w = Math.min(0.026, Math.max(0.009, L * 0.27));
-    const half = L / 2;
-    const geo = new RoundedBoxGeometry(w, half, w, 2, w * 0.2);
-    const north = new THREE.Mesh(geo, magnetMaterial(NORTH_COLOR));
-    north.position.y = half / 2;
-    const south = new THREE.Mesh(geo, magnetMaterial(SOUTH_COLOR));
-    south.position.y = -half / 2;
-    group.add(north, south);
+    const shape = magnetShape(obj);
+    if (shape === 'dipole') {
+      const m = Math.hypot(obj.moment[0], obj.moment[1], obj.moment[2]);
+      const L = magnetHandleLength(m);
+      const w = Math.min(0.026, Math.max(0.009, L * 0.27));
+      const half = L / 2;
+      const geo = new RoundedBoxGeometry(w, half, w, 2, w * 0.2);
+      addBodyHalves(group, geo, new RoundedBoxGeometry(w, half, w, 2, w * 0.2), half / 2);
+    } else if (shape === 'sphere') {
+      const R = Math.max(0.003, objectRadius(obj));
+      const northGeo = new THREE.SphereGeometry(R, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2);
+      const southGeo = new THREE.SphereGeometry(R, 32, 16, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2);
+      addBodyHalves(group, northGeo, southGeo, 0);
+    } else if (shape === 'cuboid') {
+      const s = objectBodySize(obj);
+      const sx = Math.max(0.0015, s[0]);
+      const sy = Math.max(0.0015, s[1]);
+      const sz = Math.max(0.0015, s[2]);
+      const minDim = Math.min(sx, sy / 2, sz);
+      const radius = Math.max(0.0003, Math.min(0.0009, minDim * 0.18));
+      addBodyHalves(group, new RoundedBoxGeometry(sx, sy / 2, sz, 2, radius), new RoundedBoxGeometry(sx, sy / 2, sz, 2, radius), sy / 4);
+    } else {
+      const R = Math.max(0.0015, objectRadius(obj));
+      const h = Math.max(0.001, objectHeight(obj));
+      const geo = new THREE.CylinderGeometry(R, R, h / 2, 40, 1);
+      addBodyHalves(group, geo, new THREE.CylinderGeometry(R, R, h / 2, 40, 1), h / 4);
+    }
   } else {
     const R = Math.max(0.003, obj.radius);
     const tube = Math.min(0.0045, Math.max(0.0016, R * 0.085));
@@ -118,14 +153,23 @@ export function refreshObjectMesh(group: THREE.Group, obj: SceneObject): void {
   populate(group, obj);
 }
 
-/** Places the group at the object's position, oriented so local +Y matches its magnetic direction. */
-const _up = new THREE.Vector3(0, 1, 0);
-const _dir = new THREE.Vector3();
+/**
+ * Places the group at the object's position and orients it so local +Y matches its magnetic direction and local
+ * X/Z are twisted by `roll` (bodies only; coils and dipoles ignore roll).
+ */
+const _x = new THREE.Vector3();
+const _y = new THREE.Vector3();
+const _z = new THREE.Vector3();
+const _basis = new THREE.Matrix4();
 export function applyObjectTransform(group: THREE.Group, obj: SceneObject): void {
   group.position.set(obj.position[0], obj.position[1], obj.position[2]);
   const d = normalize(obj.kind === 'magnet' ? obj.moment : obj.axis);
-  _dir.set(d[0], d[1], d[2]);
-  if (_dir.lengthSq() > 1e-12) group.quaternion.setFromUnitVectors(_up, _dir.normalize());
+  const f = frameFromAxis(d, obj.kind === 'magnet' ? (obj.roll ?? 0) : 0);
+  _x.set(f[0][0], f[0][1], f[0][2]);
+  _y.set(f[1][0], f[1][1], f[1][2]);
+  _z.set(f[2][0], f[2][1], f[2][2]);
+  _basis.makeBasis(_x, _y, _z);
+  group.quaternion.setFromRotationMatrix(_basis);
 }
 
 export function disposeObjectGroup(group: THREE.Group): void {
