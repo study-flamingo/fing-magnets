@@ -200,7 +200,7 @@ region, so the solver spends large moments at the corners of the box.
 
 | Path | Measured | Budget |
 | --- | --- | --- |
-| Field lines, default 2-magnet scene, 16 seeds/source (worker: 14) | 0.4 ms (node), 822 vertices | ≤ 150 ms |
+| Field lines, default 2-magnet scene, 14 seeds/source | 0.4 ms (node), 28 polylines, 822 vertices | ≤ 150 ms |
 | Field lines, one coil (R = 30 mm, 12 seeds) | 25.5 ms (node) | ≤ 150 ms |
 | Solver, 6 magnets, 96 targets, 2 restarts × 500 iters | 97 ms (node), 80.4 % fit | ≤ 1.5 s |
 | Solver, 25 targets, browser worker incl. greedy + messaging | 202 – 369 ms wall | ≤ 1.5 s |

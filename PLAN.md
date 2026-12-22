@@ -183,7 +183,7 @@ apart from a synthetic-pointer artefact of the test harness.
 
 | Path | Budget | v0 measured 2026-12-22 (details in docs/physics.md §7) |
 | --- | --- | --- |
-| Field-line trace, default 2-magnet scene, 14–16 seeds/source | ≤ 150 ms | 0.4 ms (node), 822 vertices; coil scene 25.5 ms |
+| Field-line trace, default 2-magnet scene, 14 seeds/source | ≤ 150 ms | 0.4 ms (node), 822 vertices; coil scene 25.5 ms |
 | Solver: 6 magnets, 96 targets, 2 restarts, 500 iterations | ≤ 1.5 s | 97 ms (node, 80.4 % fit); 202–369 ms wall in the browser worker (25 targets) |
 | Orbit / drag interaction | ~60 fps, no main-thread compute | verified in browser; field-line rebuilds debounced 140 ms |
 | Probe | < 1 ms per pointer move | 2.7 µs per point (2 dipoles + 1 coil) |
