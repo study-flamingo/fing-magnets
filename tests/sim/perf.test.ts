@@ -3,6 +3,7 @@ import { fieldAt } from '../../src/sim/field';
 import { traceFieldLines } from '../../src/sim/fieldlines';
 import { solveInverse } from '../../src/sim/inverse';
 import type { TargetSample } from '../../src/sim/inverse';
+import { computeSlice } from '../../src/sim/slice';
 import type { Source } from '../../src/sim/sources';
 
 /**
@@ -65,6 +66,55 @@ describe('performance budgets', () => {
     );
     expect(res.ms).toBeLessThan(4000);
     expect(res.fit).toBeGreaterThan(75);
+  });
+
+  it('field-line trace with extended bodies (bar + disc)', () => {
+    const frame: [[number, number, number], [number, number, number], [number, number, number]] = [
+      [1, 0, 0],
+      [0, 1, 0],
+      [0, 0, 1],
+    ];
+    const sources: Source[] = [
+      { kind: 'cuboid', id: 'b', position: [-0.05, 0, 0], frame, size: [0.01, 0.02, 0.005], moment: [0, 0.5, 0], polarization: 1.3 },
+      { kind: 'cylinder', id: 'k', position: [0.05, 0, 0], frame, radius: 0.0075, height: 0.005, moment: [0, 0.9, 0], polarization: 1.3 },
+    ];
+    traceFieldLines(sources, { halfExtent: H, seedsPerSource: 12 });
+    let best = Infinity;
+    let vertices = 0;
+    for (let i = 0; i < 3; i++) {
+      const set = traceFieldLines(sources, { halfExtent: H, seedsPerSource: 12 });
+      best = Math.min(best, set.ms);
+      vertices = set.vertexCount;
+    }
+    console.log(`[perf] field lines (bar + disc): ${best.toFixed(1)} ms (${vertices} vertices)`);
+    expect(best).toBeLessThan(600);
+    expect(vertices).toBeGreaterThan(150);
+  });
+
+  it('slice view: 144² grid + streamlines over a mixed scene', () => {
+    const frame: [[number, number, number], [number, number, number], [number, number, number]] = [
+      [1, 0, 0],
+      [0, 1, 0],
+      [0, 0, 1],
+    ];
+    const sources: Source[] = [
+      { kind: 'dipole', id: 'm1', position: [-0.06, 0, 0], moment: [0.8, 0, 0] },
+      { kind: 'dipole', id: 'm2', position: [0.06, 0, 0], moment: [0.8, 0, 0] },
+      { kind: 'loop', id: 'c1', position: [0, 0.05, 0], axis: [0, 1, 0], radius: 0.03, current: 5, turns: 10 },
+      { kind: 'cuboid', id: 'b', position: [0, -0.05, 0.03], frame, size: [0.01, 0.02, 0.005], moment: [0, 0.5, 0], polarization: 1.3 },
+    ];
+    const opts = { halfExtent: H, plane: { axis: 'y' as const, offset: 0 }, resolution: 144, streamlines: true };
+    computeSlice(sources, opts);
+    let best = Infinity;
+    let polylines = 0;
+    for (let i = 0; i < 3; i++) {
+      const out = computeSlice(sources, opts);
+      best = Math.min(best, out.ms);
+      polylines = out.lineRanges.length;
+    }
+    console.log(`[perf] slice 144² + streamlines (2 dipoles + coil + cuboid): ${best.toFixed(0)} ms (${polylines} streamlines)`);
+    expect(best).toBeLessThan(900);
+    expect(polylines).toBeGreaterThan(5);
   });
 
   it('single-point probe with 3 sources stays interactive', () => {
