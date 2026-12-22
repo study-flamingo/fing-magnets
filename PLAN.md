@@ -1,16 +1,21 @@
-# PLAN.md — Fing Magnets
+# PLAN.md — F-ing Magnets! (How Do They Work?)
 
-Working title. Status: **initialized 2026-12-22** — conventions, plan, scaffold, simulation core and a first
-working v0 of both modes are in place (details in §6).
+Official name since 2026-12-22 (Joel): **F-ing Magnets! (How Do They Work?)**; repo / package id `fing-magnets`.
+Status: **initialized 2026-12-22** — conventions, plan, scaffold, simulation core, a working v0 of both modes, then
+iteration 1 the same day: realistic magnet bodies (sphere / cuboid / cylinder, closed forms), 9 built-in presets +
+user presets (save / load / export / import), and a slice view (heat map + in-plane streamlines in a 2D window and
+painted on the plane in 3D). Details in §6.
 
 ## 1. What we are building
 
 A browser-based 3D magnetic field studio. Two modes, one scene:
 
-- **Sandbox (forward).** Add magnets and current loops, set their properties, move and rotate them, and watch the
-  combined field: field lines with direction arrows and strength colouring, a point probe with a live B readout,
-  and the force and torque each object feels from the others. The point is intuition: change something, see the
-  field answer immediately.
+- **Sandbox (forward).** Add magnets and current loops — ideal dipoles, realistic bodies (bar, cube, disc, rod,
+  sphere) from a preset library or built by hand, or your own saved presets — set their properties, move and rotate
+  them, and watch the combined field: field lines with direction arrows and strength colouring, a point probe with
+  a live B readout, the force and torque each object feels from the others, and a **slice window** (heat map of
+  |B| + streamlines on a cut plane, also painted on the plane in 3D). The point is intuition: change something,
+  see the field answer immediately.
 - **Design (inverse).** Define the field you want — drag field vectors on a plane or generate a pattern — pick a
   magnet budget, and let the solver place magnets to produce it. The solver shows its work (loss curve, live
   configuration), reports how close it got (fit %, RMS error in mT), can be re-rolled, and its result can be
@@ -22,7 +27,10 @@ and never claims the target is unreachable. §4 has the math.
 
 **Non-goals (for now).** No full-wave EM, no FEM mesh solver, no thermal/mechanical coupling, no CAD import, no
 accounts or cloud storage, no runtime AI calls, no external network requests at all. Export/import is local
-(JSON / URL hash) when it lands.
+(JSON / URL hash) when it lands. **Deployment is local** (Joel, 2026-12-22): no hosting or CI pipeline — the
+deliverable is `npm run build` + `npm run preview` (or the dev server) on this machine. **Static analysis only
+for now**; dynamics is a later stage (Joel, 2026-12-22). **Soft ferromagnets are saved for the next stage** (Joel,
+2026-12-22).
 
 ## 2. Prior art and the gap
 
@@ -42,13 +50,15 @@ Every source states which model produced its field.
 
 | Source | Model | Validity | Status |
 | --- | --- | --- | --- |
-| Magnet | Point dipole `m` (A·m²), exact dipole field | Exact for a point dipole at all `r`; for a real magnet accurate only for `r ≳ 3×` its size. Singular near centre (capture radius used) | **v0** |
+| Magnet, ideal dipole (`dipole`) | Point dipole `m` (A·m²), exact dipole field | Exact for a point dipole at all `r`; for a real magnet accurate only for `r ≳ 3×` its size. Singular near centre (capture radius used) | **v0** |
 | Coil | Circular loop × turns; field by segment-wise Biot–Savart (48 segments) | Thin-wire loops; discretisation error measured in `docs/physics.md`; no wire radius / skin effects | **v0** |
-| Uniformly magnetised sphere, cuboid, cylinder | Closed forms (Magpylib formulas, BSD-3 attribution) | Exact for uniform magnetisation, inside and outside | M1 |
-| Current polyline / solenoid (helical path) | Biot–Savart over segments | Thin wires, quasi-static | M2 |
-| Soft ferromagnets (iron, steel) | Not modelled | — | open question §10 |
-| Forces and torques | Dipole–dipole analytic pair forces; torque `m × B_ext`; coils treated as dipoles at their centre for force purposes | Far-field | **v0** (approximation labelled in UI) |
-| Dynamics (release, snap, levitation) | None — static analysis only | — | M3 / open question |
+| Sphere magnet (`sphere`) | Exterior field of a uniformly magnetised sphere = point dipole at the centre (`m = M·V`) | Exact outside; inside not shown (lines stop at the surface) | **v1** |
+| Bar / cube / block magnet (`cuboid`) | Uniform magnetisation, closed-form surface-charge field (Magpylib port, BSD-3) | Exact for uniform magnetisation everywhere; edges/corners skipped; general polarisation formula, objects use axial | **v1** |
+| Disc / rod magnet (`cylinder`) | Axial uniform magnetisation, closed form (Derby 2010 via Bulirsch `cel`, Magpylib port) | Exact for axial magnetisation; rim skipped; diametral magnetisation not modelled | **v1** |
+| Current polyline / solenoid (helical path) | Biot–Savart over segments | Thin wires, quasi-static | **v1 candidate** (future body/tool) |
+| Soft ferromagnets (iron, steel) | Not modelled | — | **next stage** (Joel, 2026-12-22) |
+| Forces and torques | Dipole–dipole analytic pair forces using each object's equivalent moment at its centre (`m`, `N I π R² n̂`, `J·V/μ0`); torque `m × B_ext`; external field exact per source | Far-field for bodies and coils | **v0/v1** (approximation labelled in UI) |
+| Dynamics (release, snap, levitation) | None — static analysis only | — | **later stage** (Joel, 2026-12-22) |
 
 Supported by `docs/physics.md` (formulas, constants, numerical choices, measured errors). SI internally; cm and
 mT/µT/T in the UI.
@@ -103,26 +113,34 @@ global step size. Exact moment re-solve (variable projection) replaced it; see A
 - Targets on one plane constrain the field on that plane; the field is 3D but unconstrained elsewhere.
 - A fit of 100% is not a theorem about real magnets; it is the residual on the sampled targets.
 
-**Next for Design.** Editable target vectors (select, rotate, scale, delete); targets in a volume / on arbitrary
-planes; coil solving (current + position) and fixed/anchored objects; constraints (on-plane snap, symmetry,
-min separation); greedy add/drop moves and re-annealing for topology; richer templates (Helmholtz, gradient,
-quadrupole, Halbach); "reproduce this hidden field" reference scenes.
+**Next for Design.** Editable target vectors (select, rotate, scale, delete — Joel, 2026-12-22: the drawn target
+lines look good; this question was about editing the *targets*, not about the field-line rendering, which stays as
+it is); targets in a volume / on arbitrary planes; coil solving (current + position) and fixed/anchored objects;
+constraints (on-plane snap, symmetry, min separation); greedy add/drop moves and re-annealing for topology; richer
+templates (Helmholtz, gradient, quadrupole, Halbach); "reproduce this hidden field" reference scenes.
 
 ## 5. Architecture
 
 ```
-src/sim/      pure TypeScript physics (no three, no DOM, no React, no worker APIs)
-  vec.ts        Vec3 tuple helpers           constants.ts  MU0, C = μ0/4π
-  sources.ts    DipoleSource, LoopSource     field.ts      dipole / loop (Biot–Savart) / superposition
-  forces.ts     dipole–dipole force, torque  fieldlines.ts RK4 tracer, seeds, capture, output buffers
-  inverse.ts    targets, loss, gradients, greedy init, Adam, seeded solver
+src/sim/      pure TypeScript physics (no three, no DOM, no React, no worker APIs, no model imports)
+  vec.ts        Vec3 + Frame helpers          constants.ts  MU0, C = μ0/4π, LOOP_SEGMENTS
+  sources.ts    dipole / loop / cuboid / cylinder sources, moments, inside tests
+  field.ts      dipole, loop (Biot–Savart), cuboid (surface-charge closed form), cylinder (Derby/cel), superposition
+  forces.ts     dipole–dipole force via equivalent moments, torque, energy
+  fieldlines.ts RK4 tracer, seeds (nested loops), capture (dipole spheres, body interiors), output buffers
+  slice.ts      plane sampling: |B| grid, log percentile range, in-plane streamlines
+  inverse.ts    targets, loss, gradients, greedy init, variable-projection solver
   rng.ts        mulberry32
-src/model/    scene objects (MagnetObject, CoilObject), compile → sources, units/formatters, zustand store
-src/workers/  protocol.ts (typed messages), compute.worker.ts, client.ts (promises, progress, cancel, request ids)
-src/viewer/   Viewport (scene, camera, orbit, raycasting), objects layer + TransformControls, field-line layer
-              (LineSegments2 + instanced cones), arrow instances (targets / achieved / probe), palette, bridge
-src/ui/       App shell, TopBar, SandboxPanel, DesignPanel, Inspector, controls, icons
-tests/sim/    vitest: field, forces, fieldlines, inverse, architecture guard
+src/model/    scene objects (MagnetObject with body shape + CoilObject), compile → sources, presets (built-in +
+              user + storage/validation), colormap (shared ramp), units/formatters, zustand store (incl. slice)
+src/workers/  protocol.ts (typed messages), compute.worker.ts (field lines, slice, solver), client.ts
+src/viewer/   Viewport (scene, camera, orbit, raycasting, slice overlay), objects layer (dipole bar / sphere /
+              cuboid / cylinder / coil) + TransformControls, field-line layer (LineSegments2 + instanced cones),
+              arrow instances (targets / achieved / forces / probe), palette, bridge
+src/ui/       App shell, TopBar, SandboxPanel (presets), DesignPanel, Inspector (body editor, save preset),
+              SlicePanel (2D slice window), Hud, controls, icons
+tests/sim/    vitest: field, bodies, forces, fieldlines, slice, inverse, perf, architecture guard
+tests/model/  vitest: presets
 ```
 
 Flow: the **store** is the single source of truth. React reads it via selectors; `viewer/bridge.ts` diffs store
@@ -146,7 +164,17 @@ apart from a synthetic-pointer artefact of the test harness.
       solver recovery, architecture guard.
 - [x] Worker client with request ids, progress stream, cancellation.
 
-### M1 — Sandbox 🟡 v0 shipped 2026-12-22
+### Iteration 1 — bodies, presets, slice ✅ 2026-12-22 (ADRs 0004, 0005)
+
+Exercised in the browser (Chrome, 1440×900): add cube & disc from presets (two-tone meshes, field lines ending on
+the pole faces, sizes in the list), sphere preset, edit sphere diameter in the inspector, save "My lucky cube" as a
+preset (localStorage), reload persistence, export note, import of a valid file and rejection of an invalid one
+with a readable message, delete custom preset, slice window (heat map, streamlines, markers, legend 14 µH-level
+range, hover readout with B and B_normal, axis X/Y/Z, offset slider, Streamlines / In 3D toggles, close), slice in
+Design mode next to the solution panel, Uniform fit still 80.2 % / 786 ms with a 3-magnet body scene. Console
+clean. 87 tests / 9 files green.
+
+### M1 — Sandbox 🟡 v0 shipped 2026-12-22, iteration 1 adds bodies + slice
 
 - [x] Add / delete / select magnet and coil; drag / rotate with a gizmo; inspector for moment, direction, current,
       radius, turns, position.
@@ -155,8 +183,13 @@ apart from a synthetic-pointer artefact of the test harness.
 - [x] Probe: hover a point on the plane, read `|B|` and components live.
 - [x] Forces and torques between objects (dipole approximation, labelled), force arrows in the scene.
 - [x] Workspace box, floor grid, reset view (animated, key `0`).
-- [ ] Analytic extended bodies: sphere, cuboid, cylinder (Magpylib formulas + attribution + reference tests).
-- [ ] Slice heatmap on the target plane; field-line seed control (per object, add/remove).
+- [x] Analytic extended bodies: sphere (exact dipole), cuboid, axial cylinder (Magpylib ports, attribution,
+      quadrature/ring-stack reference tests, frame + roll, inspector body editor, two-tone meshes).
+- [x] Built-in preset library (9 realistic magnets, N42/N52/N35/Y30) and user presets (save from inspector,
+      localStorage, delete, JSON export/import with validation).
+- [x] Slice view: axis-aligned cut plane, 144² |B| heat map + in-plane streamlines in a 2D window (markers, legend,
+      hover readout incl. normal component), optionally painted on the plane in 3D; worker job, debounced.
+- [ ] Field-line seed control per object; slice plane with free orientation / multiple planes.
 - [ ] Undo / redo; save / load scene (localStorage + URL hash); screenshot export.
 - [ ] Keyboard nudging, numeric transform edits in the viewport, multi-select.
 
@@ -166,6 +199,8 @@ apart from a synthetic-pointer artefact of the test harness.
 - [x] Solver: greedy matching pursuit → projected Adam, 2 seeded restarts, streaming progress, cancel, loss curve.
 - [x] Target (cyan ghost) vs achieved (amber) arrow overlay; fit %, RMS error, "Apply to Sandbox".
 - [x] Stale-result notice when targets change after a run.
+- [x] Target editing clarification (Joel, 2026-12-22): drawn target lines look good; question 4 was about editing
+      targets, not the field-line rendering — numeric/select editing stays a nice-to-have below.
 - [ ] Target editing: select / rotate / scale / delete individual vectors; out-of-plane component editing.
 - [ ] Constraints: anchor magnets, keep on plane, minimum distance, symmetry; fixed coils.
 - [ ] Solver 2.0: coil placement, add/drop topology moves, adaptive restarts, target-field-line templates.
@@ -173,28 +208,35 @@ apart from a synthetic-pointer artefact of the test harness.
 
 ### M3 — Depth ⬜
 
-- [ ] Soft ferromagnet approximation (induced dipoles vs. small FEM/BEM study — needs Joel's call, §10).
-- [ ] Dynamics: release objects under force/torque with damping; stability readout.
-- [ ] Assemblies / Halbach rings; magnetic-field line "iron filing" slice view.
+- [ ] Soft ferromagnet approximation — **next stage** (Joel, 2026-12-22); induced dipoles vs. small FEM/BEM study.
+- [ ] Dynamics: release objects under force/torque with damping; stability readout — **later stage** (Joel,
+      2026-12-22); static analysis only until then.
+- [ ] Assemblies / Halbach rings; more body shapes (diametral cylinder, ring, horseshoe).
 - [ ] Export: JSON scene, URL share, PNG, short GIF capture.
 - [ ] Mobile / touch polish; accessibility pass (keyboard-only editing, reduced motion).
+- [ ] Local packaging: `npm run build` + `npm run preview` is the delivery (Joel, 2026-12-22: deploy target local;
+      no hosting/CI pipeline planned).
 
 ## 7. Performance budgets
 
-| Path | Budget | v0 measured 2026-12-22 (details in docs/physics.md §7) |
+| Path | Budget | Measured 2026-12-22 (details in docs/physics.md §8) |
 | --- | --- | --- |
-| Field-line trace, default 2-magnet scene, 14 seeds/source | ≤ 150 ms | 0.4 ms (node), 822 vertices; coil scene 25.5 ms |
-| Solver: 6 magnets, 96 targets, 2 restarts, 500 iterations | ≤ 1.5 s | 97 ms (node, 80.4 % fit); 202–369 ms wall in the browser worker (25 targets) |
+| Field-line trace, default 2-magnet scene, 14 seeds/source | ≤ 150 ms | 0.4–1.1 ms (node), 822 vertices; coil scene 25–41 ms |
+| Field-line trace, bar + disc bodies, 12 seeds each | ≤ 150 ms | 4.0 ms (node), 889 vertices |
+| Slice 144² + streamlines (2 dipoles + coil + cuboid) | worker job, debounced 120 ms | 105 ms (node); browser wall ≈ 150–300 ms incl. round-trip |
+| Solver: 6 magnets, 96 targets, 2 restarts, 500 iterations | ≤ 1.5 s | 112 ms (node, 80.4 % fit); 202–369 ms wall in the browser worker (25 targets); 786 ms in a slower run |
 | Orbit / drag interaction | ~60 fps, no main-thread compute | verified in browser; field-line rebuilds debounced 140 ms |
-| Probe | < 1 ms per pointer move | 2.7 µs per point (2 dipoles + 1 coil) |
-| Bundle | ≤ 700 KB gzip JS | 242 KB gzip JS + 4 KB CSS + 13 KB worker |
+| Probe | < 1 ms per pointer move | 2.6 µs per point (2 dipoles + 1 coil) |
+| Bundle | ≤ 700 KB gzip JS | 251 KB gzip JS + 4.8 KB gzip CSS + 21 KB worker |
 
 ## 8. Testing strategy
 
-- **Unit (vitest):** every formula against a closed form or a symmetry/limit; loop vs on-axis series; superposition
-  linearity; dipole–dipole forces in aligned / side-by-side configurations; field-line tangency and boundary
-  behaviour; inverse gradients vs finite differences; solver recovering planted dipoles; determinism by seed;
-  architecture guard (no three/DOM imports in `src/sim/`).
+- **Unit (vitest):** every formula against a closed form or a symmetry/limit; loop vs on-axis series; cuboid vs
+  six-face surface-charge quadrature; cylinder vs on-axis closed form and a stacked-ring reference; far-field
+  dipole limits; rotation equivariance; superposition linearity; dipole–dipole forces in aligned / side-by-side
+  configurations; field-line tangency, boundary behaviour and body-interior exclusion; slice grid vs `fieldAt`,
+  streamline tangency and determinism; inverse gradients vs finite differences; solver recovering planted dipoles;
+  determinism by seed; preset validation round-trips; architecture guard (no three/DOM imports in `src/sim/`).
 - **Browser (manual via Hermes browser tool for now):** load the app, orbit, drag objects, toggle probe/field lines,
   draw targets, run a fit, apply to Sandbox, check console and visuals. Playwright smoke tests come with M1's
   save/load work.
@@ -213,17 +255,19 @@ apart from a synthetic-pointer artefact of the test harness.
 | Solver finds zero-moment magnets or magnets on top of targets | Softened kernel + L2 moment regularisation + clamp; minimum separation is an M2 item |
 | Scope creep into "COMSOL in a browser" | Non-goals in §1; open questions go to §10 before code |
 
-## 10. Open questions (for Joel)
+## 10. Open questions — answered by Joel 2026-12-22
 
-1. **Soft materials.** Should iron / steel (field-shaping, attraction) be modelable? Proper treatment is a
-   boundary-value problem (FEM/BEM); a cheap induced-dipole approximation is possible but only qualitatively right.
-   Current plan: permanent magnets + coils first.
-2. **Dynamics.** Static analysis only, or should objects be releasable (snap together, levitate, oscillate)?
-3. **Units.** cm for lengths, mT for fields, A·m² for moment as defaults? Or mm / µT for small-magnet work?
-4. **Target editing.** Is drag-on-plane + patterns the right first interaction, or would you rather type vectors /
-   paint field lines / upload a target field?
-5. **Name.** "Fing Magnets" is the repo name; is it the product name in the UI?
-6. **Deployment target.** Static hosting (GitHub Pages / Netlify / local file) — any preference?
+1. **Soft materials** — "save this for the next stage". Not in M1/M2.
+2. **Dynamics** — static analysis for now only; dynamics definitely later.
+3. **Units** — cm / mT / A·m² defaults approved as they are.
+4. **Target editing** — "the lines look good" (the question was about editing target vectors, not field-line
+   rendering). Keep drag-on-plane + patterns; numeric / select editing remains an optional nice-to-have.
+5. **Name** — official: **F-ing Magnets! (How Do They Work?)**; repo id stays `fing-magnets`.
+6. **Deployment** — local (probably); `npm run build` + `npm run preview`, no hosting pipeline.
+
+New questions for later: which soft-material approximation (induced dipoles vs. small BEM) when the next stage
+starts; whether bodies should enter the Design solver; whether the solver should honour a magnetic-material
+budget (volume) instead of a dipole count.
 
 ## 11. Decision log
 
@@ -234,3 +278,8 @@ apart from a synthetic-pointer artefact of the test harness.
 - [ADR-0003](docs/decisions/0003-inverse-solver.md) — Inverse solver: target samples, normalised loss + L2
   regularisation, greedy matching-pursuit init → variable-projection position refinement (exact moment re-solve,
   backtracking line search), seeded multi-start, streamed and cancellable. Amended: Adam was tried and dropped.
+- [ADR-0004](docs/decisions/0004-magnet-bodies-and-presets.md) — Body models (sphere = exact dipole, cuboid and
+  axial cylinder closed forms ported from Magpylib with reference tests), frame + roll, forces stay
+  dipole-approximate, 9 built-in presets (`|m| = Br/μ0·V`), user presets in localStorage + JSON export/import.
+- [ADR-0005](docs/decisions/0005-slice-view.md) — Slice view: axis-aligned cut plane, 144² |B| grid +
+  in-plane streamlines in the worker, 2D window + optional textured plane in 3D, shared colour ramp.

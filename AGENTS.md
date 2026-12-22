@@ -1,4 +1,8 @@
-# AGENTS.md — Fing Magnets
+# AGENTS.md — F-ing Magnets! (How Do They Work?)
+
+Official project name: **F-ing Magnets! (How Do They Work?)** — `F-ing Magnets!` in the top bar, the parenthetical
+as the subtitle and in the window title (Joel, 2026-12-22). The repo / package id stays `fing-magnets`. It is an
+in-joke; keep the spelling exactly as written.
 
 Instructions for any coding agent working in this repository. Read this first, then `PLAN.md`.
 Decisions that have hardened live in `docs/decisions/` (ADRs); the physics model and its validity limits live in
@@ -6,8 +10,9 @@ Decisions that have hardened live in `docs/decisions/` (ADRs); the physics model
 
 **What this is.** A browser-based 3D magnetic field studio with two modes:
 
-- **Sandbox** — add magnets and coils, set their magnetic properties, move them, and watch the fields interact
-  (field lines, probe readout, forces and torques).
+- **Sandbox** — add magnets (ideal dipoles, or realistic bodies: bar / cube / disc / rod / sphere from the preset
+  library or built by hand), coils, set their properties, move them, and watch the fields interact (field lines,
+  probe readout, forces and torques, a slice window with heat map + streamlines). Save your own magnets as presets.
 - **Design** — describe a target field; a solver configures objects in the workspace to produce it as well as it
   can, streams its progress, and reports honestly how close it got.
 
@@ -50,7 +55,8 @@ Changing one of these is the owner's decision (Joel), not yours.
 7. **No network at runtime.** Static build, offline-capable, zero analytics, no external fonts/CDNs. Dependencies
    must be MIT / BSD / Apache-2.0; new dependencies need a line in `docs/THIRD-PARTY.md`, and ported code keeps its
    attribution and license header. Web fonts, CDN scripts and remote textures are out.
-8. **Performance budgets are part of correctness.** Default scene: field-line recompute ≤ 150 ms; solver (6
+8. **Performance budgets are part of correctness.** Default scene: field-line recompute ≤ 150 ms; slice sampling
+   (144² + streamlines) + a worker round-trip should feel instant (debounced, node ≤ 900 ms guard); solver (6
    magnets, ≤ 96 targets, 2 restarts, 500 iterations) ≤ 1.5 s; interaction stays near 60 fps while dragging. When
    a change blows a budget, measure and either fix it or record the decision.
 9. **Docs move with code, in the same change.** Update `PLAN.md` status, `docs/physics.md` for measured limits or
@@ -58,12 +64,16 @@ Changing one of these is the owner's decision (Joel), not yours.
 10. **Conventional commits, one logical change each.** `feat:`, `fix:`, `docs:`, `chore:`, `test:`, `refactor:`.
 11. **No `any` in `src/sim/`.** TypeScript strict everywhere. Prefer tuple `Vec3` + helpers over classes in the
     hot path; clarity beats cleverness.
+12. **Bodies are closed-form physics, not decoration.** The cuboid and cylinder fields are ports of Magpylib's
+    formulas (BSD-3, attribution in source + `docs/THIRD-PARTY.md`). Do not "simplify" them without re-running the
+    reference tests (`tests/sim/bodies.test.ts`); singular points (edges, rims) skip the contribution — never emit
+    NaN; a sphere is *exactly* a dipole outside. Preset `|m| = Br/μ0 · V` values are representative, not datasheets.
 
 ## The two modes (product contract)
 
 | Mode | The user does | The system does |
 | --- | --- | --- |
-| **Sandbox** | Adds a magnet or coil, drags / rotates it, edits moment, current, radius, turns | Compiles objects into sources, traces combined field lines, shows a live probe readout, computes forces and torques between objects |
+| **Sandbox** | Adds a magnet (dipole or body), a preset magnet, or a coil; drags / rotates it; edits moment, body dimensions, roll, current, radius, turns; opens the slice window; saves custom presets | Compiles objects into sources (dipole / cuboid / cylinder / loop), traces combined field lines, samples the slice plane in the worker, shows a live probe readout, computes forces and torques between objects |
 | **Design** | Defines target field vectors on a plane (drags arrows, or generates a pattern), picks a magnet budget, runs the fit | Solver places up to *N* dipoles (greedy matching-pursuit init → positions refined with the moments re-solved exactly, multi-start), streams progress, reports fit and residual; **Apply to Sandbox** moves the solution into the scene |
 
 Geometry conventions:
@@ -74,6 +84,14 @@ Geometry conventions:
   positive current.
 - A dipole is drawn as a bar whose length grows with `|m|^(1/3)` (equivalent N42-ish volume); it is a point
   source physically, the bar is only a handle.
+- A magnet **body** (`shape` = `sphere` | `cuboid` | `cylinder`) keeps `moment` as the source of truth for strength
+  **and** axis; local +Y is the magnetisation axis and `roll` (radians) twists the body about it. A **sphere** is
+  physically an ideal dipole (same exterior field) — `radius` only drives the drawing. `cuboid.size` is
+  `[W_x, L_y, T_z]` (m); `cylinder` has `radius` + `height` (m). `J = μ0·|m|/V` is the polarisation (tesla).
+- A **slice plane** is axis-aligned (`axis` = normal X/Y/Z, `offset ∈ [−h, h]`). In-plane basis `e1 × e2 = normal`
+  (2D window: e1 right, e2 up; `u, v ∈ [−h, h]`); worker rows are top-down (`v = +h` first), the 3D DataTexture
+  flips rows to UV order. Streamlines are the in-plane projection `(B·e1, B·e2)` and stop at point-dipole capture
+  spheres (0.04 h) — without that they zigzag through singularities.
 
 Colour semantics (keep them stable — they are how the diagrams are read):
 
@@ -87,25 +105,33 @@ Colour semantics (keep them stable — they are how the diagrams are read):
 | Solver / achieved arrows | amber `#ffb454` |
 | Selection | white/cyan outline |
 | Probe | white marker + readout |
+| Slice markers | white dot (bright amber when the plane intersects the object) |
+| Preset / body meshes | same red-north / blue-south split; every body half is north above, south below |
 
 ## Architecture
 
 ```
 src/
-  sim/        pure physics: vec, constants, sources, field, forces, fieldlines, inverse, rng   (no three/DOM)
-  model/      app-level scene objects, compile objects → sources, units/formatting, zustand store + actions
-  workers/    typed protocol, compute.worker.ts (field lines, solver), client wrapper
-  viewer/     Three.js: Viewport, objects layer, field-line layer, target/achieved arrows, probe, palette
-  ui/         React shell: top bar, Sandbox panel, Design panel, Inspector, small controls + icons
+  sim/        pure physics: vec (Vec3, Frame), constants, sources, field (dipole, loop, cuboid, cylinder),
+              forces, fieldlines, slice, inverse, rng                                    (no three/DOM/model)
+  model/      scene objects (bodies) → compile to sources, presets (built-in + user, localStorage/JSON),
+              units/formatting, colormap (shared colour ramp), zustand store + actions + slice scheduling
+  workers/    typed protocol, compute.worker.ts (field lines, slice, solver), client wrapper
+  viewer/     Three.js: Viewport (+ slice overlay), objects layer (dipole bar / sphere / cuboid / cylinder / coil),
+              field-line layer, target/achieved/force/probe arrows, palette, bridge
+  ui/         React shell: TopBar, SandboxPanel (presets), DesignPanel, Inspector (body editor, save preset),
+              SlicePanel (2D slice window), Hud, controls + icons
   styles.css  one hand-written stylesheet (CSS variables, no framework)
-tests/sim/    vitest: physics, field lines, solver, architecture guard
+tests/sim/    vitest: field, bodies, forces, fieldlines, slice, inverse, perf, architecture guard
+tests/model/  vitest: presets (built-in values, round-trip, validation)
 docs/         decisions/ (ADRs), physics.md, research/precedents.md, THIRD-PARTY.md
 ```
 
 Data flow: **store (zustand)** is the single source of truth. React reads it with fine-grained selectors;
 `viewer/bridge.ts` subscribes imperatively and pushes diffs into `Viewport`; the viewport calls back into store
-actions for transforms, probes, selections and drawn targets. Field lines and solver runs go through
-`workers/client.ts`; results land back in the store (`fieldLines`, `solver`).
+actions for transforms, probes, selections and drawn targets. Field lines, slice sampling and solver runs go
+through `workers/client.ts`; results land back in the store (`fieldLines`, `slice`, `solver`). Slice scheduling
+lives in the store (`scheduleSlice`, 120 ms debounce, stale responses dropped by sequence number).
 
 ## Conventions
 
@@ -119,6 +145,12 @@ actions for transforms, probes, selections and drawn targets. Field lines and so
   changed. Dispose geometries/materials you replace.
 - Every worker request carries an `id`; stale responses are dropped by comparing against the latest request id.
 - A solver run posts progress at most ~30×/s; `history` is capped (keep the loss curve bounded).
+- Colours come from `src/model/colormap.ts` (`fieldColorAt`, `sliceToRgba`) — the worker paints slices with the
+  same ramp the 3D field lines use. Do not add a second colour ramp in the viewer.
+- User presets are data, not code: validate on every import (`parseUserPresets`) and surface its error message to
+  the user; never `JSON.parse` straight into state.
+- Body defaults live in `src/model/scene.ts` (`DEFAULT_CUBOID_SIZE`, `DEFAULT_CYLINDER`, `DEFAULT_SPHERE_RADIUS`);
+  `objectBodySize/objectRadius/objectHeight` tolerate missing fields.
 
 ## Commands
 
@@ -139,7 +171,9 @@ browser (not just unit-tested) and screenshots inspected.
 
 | Thing | Location |
 | --- | --- |
-| New source kind or analytic field | `src/sim/sources.ts` + `src/sim/field.ts`; test with reference values in `tests/sim/` |
+| New source kind or analytic field | `src/sim/sources.ts` + `src/sim/field.ts`; test with reference values in `tests/sim/` (see `bodies.test.ts` for the quadrature / ring-stack pattern) |
+| New magnet body shape or preset | `MagnetShape` in `src/model/scene.ts`, mesh in `src/viewer/objects.ts`, entry in `BUILTIN_PRESETS` (`src/model/presets.ts`), tests in `tests/model/presets.test.ts` |
+| New slice / analysis-view computation | pure function in `src/sim/`, worker message kind, store field + scheduling, view in `src/viewer/` or `src/ui/` |
 | Force / torque / energy behaviour | `src/sim/forces.ts` |
 | New view visual (lines, arrows, overlays) | `src/viewer/` layer + wire it in `viewer/bridge.ts` |
 | New worker job | `src/workers/protocol.ts`, `compute.worker.ts`, `client.ts`; keep computation in `src/sim/` |
@@ -155,7 +189,7 @@ browser (not just unit-tested) and screenshots inspected.
 - [ ] Sim changes have a physical test with a reference value or invariant — and the test fails if the formula is
       deliberately broken.
 - [ ] UI / visual changes were exercised in a real browser; no console errors; screenshot looked at; interaction
-      works (drag, rotate, select, probe, run fit).
+      works (drag, rotate, select, probe, preset add, slice hover, run fit).
 - [ ] Perf budget for the affected path measured (numbers in the change or in `docs/physics.md`).
 - [ ] `PLAN.md` status and any affected docs updated in the same commit.
 - [ ] No new runtime network calls, no `any` in `src/sim/`, no three.js imports outside `src/viewer` and
