@@ -1,0 +1,19 @@
+# The Dockerfile copies only package*.json, tsconfig.json, vite.config.ts,
+# index.html, src/, tests/ and nginx.conf — keep everything else out of the
+# build context.
+.git
+.gitignore
+node_modules
+dist
+dist-ssr
+coverage
+.vitest
+scratch
+*.log
+*.tsbuildinfo
+docs
+AGENTS.md
+PLAN.md
+README.md
+LICENSE
+docker-compose.yml
