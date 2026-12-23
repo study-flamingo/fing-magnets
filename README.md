@@ -10,7 +10,8 @@ A browser-based 3D magnetic field studio. Repo and package id: `fing-magnets`.
   produce it as well as it can. It streams its progress, reports its residual honestly, and the result can be
   applied to the Sandbox.
 
-No backend, no accounts, no network calls. Runs locally: Vite dev server, or `npm run build` + `npm run preview`.
+No backend, no accounts, no network calls. Runs locally: Vite dev server, `npm run build` + `npm run preview`, or the
+container image (`docker compose up -d --build`, <http://localhost:5180>).
 
 ## Run it
 
@@ -23,6 +24,29 @@ npm run preview    # serve the production build in dist/
 ```
 
 Requires Node 24+ (built and tested on Node 24.1, Windows 11 / git-bash).
+
+## Docker
+
+```bash
+docker compose up -d --build     # build and serve at http://localhost:5180
+docker compose ps                # health: healthy
+docker compose down              # stop and remove the container
+```
+
+Or without compose:
+
+```bash
+docker build -t fing-magnets:latest .
+docker run --rm -p 5180:8080 fing-magnets:latest
+```
+
+The image is a two-stage build: `node:24-alpine` type-checks and bundles the app, then
+`nginxinc/nginx-unprivileged:stable-alpine` serves `dist/` on port 8080 as a non-root user (runtime image 91 MB).
+Host port defaults to 5180 — override with `FING_MAGNETS_PORT=9000 docker compose up -d`. Hashed bundles under
+`/assets/` are cached for a year (`immutable`), `index.html` is `no-cache`, missing assets 404, gzip is on, and a
+CSP allows only same-origin resources (inline styles and the inline SVG favicon excepted). No volumes: saved
+presets stay in your browser's localStorage. The tests are not run inside the image build — `npm run check` is
+the gate. Why these choices: [ADR-0006](docs/decisions/0006-container-image.md).
 
 ## Using it
 
@@ -71,7 +95,7 @@ re-solved exactly at every step (variable projection, backtracking line search),
 - [AGENTS.md](AGENTS.md) — conventions, hard rules, architecture, definition of done.
 - [PLAN.md](PLAN.md) — scope, milestones, budgets, risks, open questions.
 - [docs/physics.md](docs/physics.md) — models, formulas, numerical choices, measured limits.
-- [docs/decisions/](docs/decisions/) — ADRs 0001–0005.
+- [docs/decisions/](docs/decisions/) — ADRs 0001–0006.
 - [docs/research/precedents.md](docs/research/precedents.md) — similar tools and the gap.
 - [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md) — dependencies, licenses, references.
 
@@ -83,6 +107,9 @@ localStorage with JSON export/import; field lines, probe, forces; a slice window
 an optional painted plane in 3D. Design has targets, patterns, the seeded solver, solution panel and apply. Next:
 target editing, constraints, solver topology moves, scene save/load, and (later stages) soft materials and
 dynamics. See [PLAN.md](PLAN.md) §6.
+
+Container image (2026-12-23): two-stage `Dockerfile` + `docker-compose.yml`, healthy on
+<http://localhost:5180>, browser-checked under the CSP (ADR-0006).
 
 ## License
 

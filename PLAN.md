@@ -4,7 +4,8 @@ Official name since 2026-12-22 (Joel): **F-ing Magnets! (How Do They Work?)**; r
 Status: **initialized 2026-12-22** — conventions, plan, scaffold, simulation core, a working v0 of both modes, then
 iteration 1 the same day: realistic magnet bodies (sphere / cuboid / cylinder, closed forms), 9 built-in presets +
 user presets (save / load / export / import), and a slice view (heat map + in-plane streamlines in a 2D window and
-painted on the plane in 3D). Details in §6.
+painted on the plane in 3D). Container image 2026-12-23: two-stage `Dockerfile` (node:24-alpine build →
+nginx-unprivileged :8080) + `docker-compose.yml`, healthy on <http://localhost:5180> (ADR-0006). Details in §6.
 
 ## 1. What we are building
 
@@ -28,7 +29,8 @@ and never claims the target is unreachable. §4 has the math.
 **Non-goals (for now).** No full-wave EM, no FEM mesh solver, no thermal/mechanical coupling, no CAD import, no
 accounts or cloud storage, no runtime AI calls, no external network requests at all. Export/import is local
 (JSON / URL hash) when it lands. **Deployment is local** (Joel, 2026-12-22): no hosting or CI pipeline — the
-deliverable is `npm run build` + `npm run preview` (or the dev server) on this machine. **Static analysis only
+deliverable is `npm run build` + `npm run preview` (or the dev server), plus a container image
+(`docker compose up -d --build`, http://localhost:5180 — ADR-0006) on this machine. **Static analysis only
 for now**; dynamics is a later stage (Joel, 2026-12-22). **Soft ferromagnets are saved for the next stage** (Joel,
 2026-12-22).
 
@@ -214,8 +216,11 @@ clean. 87 tests / 9 files green.
 - [ ] Assemblies / Halbach rings; more body shapes (diametral cylinder, ring, horseshoe).
 - [ ] Export: JSON scene, URL share, PNG, short GIF capture.
 - [ ] Mobile / touch polish; accessibility pass (keyboard-only editing, reduced motion).
-- [ ] Local packaging: `npm run build` + `npm run preview` is the delivery (Joel, 2026-12-22: deploy target local;
+- [x] Local packaging: `npm run build` + `npm run preview` is the delivery (Joel, 2026-12-22: deploy target local;
       no hosting/CI pipeline planned).
+- [x] Container image (2026-12-23): two-stage `Dockerfile` + `nginx.conf` + `docker-compose.yml`; unprivileged nginx
+      on :8080 (host 5180), SHA-hashed assets immutable / index no-cache / missing assets 404 / gzip / CSP;
+      read-only rootfs in compose; runtime image 91.4 MB; healthy and browser-checked (ADR-0006).
 
 ## 7. Performance budgets
 
@@ -263,7 +268,8 @@ clean. 87 tests / 9 files green.
 4. **Target editing** — "the lines look good" (the question was about editing target vectors, not field-line
    rendering). Keep drag-on-plane + patterns; numeric / select editing remains an optional nice-to-have.
 5. **Name** — official: **F-ing Magnets! (How Do They Work?)**; repo id stays `fing-magnets`.
-6. **Deployment** — local (probably); `npm run build` + `npm run preview`, no hosting pipeline.
+6. **Deployment** — local (probably); `npm run build` + `npm run preview`, no hosting pipeline. Container image
+   added 2026-12-23 on request (`docker compose up -d --build` → http://localhost:5180, ADR-0006).
 
 New questions for later: which soft-material approximation (induced dipoles vs. small BEM) when the next stage
 starts; whether bodies should enter the Design solver; whether the solver should honour a magnetic-material
@@ -283,3 +289,6 @@ budget (volume) instead of a dipole count.
   dipole-approximate, 9 built-in presets (`|m| = Br/μ0·V`), user presets in localStorage + JSON export/import.
 - [ADR-0005](docs/decisions/0005-slice-view.md) — Slice view: axis-aligned cut plane, 144² |B| grid +
   in-plane streamlines in the worker, 2D window + optional textured plane in 3D, shared colour ramp.
+- [ADR-0006](docs/decisions/0006-container-image.md) — Container image: two-stage Dockerfile (node:24-alpine build →
+  nginx-unprivileged :8080), cache split / CSP / gzip / 404-on-missing-asset nginx.conf, compose on host port 5180
+  with read-only rootfs, no volumes, tests stay outside the image build.

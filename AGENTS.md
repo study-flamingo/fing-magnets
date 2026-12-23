@@ -125,6 +125,9 @@ src/
 tests/sim/    vitest: field, bodies, forces, fieldlines, slice, inverse, perf, architecture guard
 tests/model/  vitest: presets (built-in values, round-trip, validation)
 docs/         decisions/ (ADRs), physics.md, research/precedents.md, THIRD-PARTY.md
+Dockerfile    two-stage image: node:24-alpine build (tsc + vite) → nginx-unprivileged serving dist/ on :8080
+nginx.conf    cache split (hashed /assets immutable, index.html no-cache), CSP, gzip, SPA fallback
+docker-compose.yml  one service, host port 5180 → 8080, read-only rootfs, caps dropped
 ```
 
 Data flow: **store (zustand)** is the single source of truth. React reads it with fine-grained selectors;
@@ -151,6 +154,13 @@ lives in the store (`scheduleSlice`, 120 ms debounce, stale responses dropped by
   the user; never `JSON.parse` straight into state.
 - Body defaults live in `src/model/scene.ts` (`DEFAULT_CUBOID_SIZE`, `DEFAULT_CYLINDER`, `DEFAULT_SPHERE_RADIUS`);
   `objectBodySize/objectRadius/objectHeight` tolerate missing fields.
+- The served page is locked down by the CSP in `nginx.conf` (`default-src 'self'`, `worker-src 'self'`,
+  `style-src 'self' 'unsafe-inline'`, `img-src 'self' data: blob:`): no `eval`, no remote fonts, no cross-origin
+  fetches. New top-level directories or root files the build needs must be added to the Dockerfile `COPY` list
+  (and taken off `.dockerignore`); anything Vite emits in `dist/` is copied automatically.
+- `nginx.conf` caching assumes Vite content hashes: everything under `/assets/` is immutable for a year and
+  missing assets must 404 (`try_files $uri =404`) — never put unhashed files there. `map` has no `=` exact-match
+  prefix (that is `location` syntax); exact keys are plain strings.
 
 ## Commands
 
@@ -162,10 +172,17 @@ npm run preview      # serve dist/
 npm test             # vitest run (physics, solver, architecture guard)
 npm run typecheck    # tsc --noEmit
 npm run check        # typecheck + tests + build
+
+docker compose up -d --build   # build the image + serve http://localhost:5180 (host port: FING_MAGNETS_PORT)
+docker compose ps              # health status
+docker compose down            # stop
+docker build -t fing-magnets:latest . && docker run --rm -p 5180:8080 fing-magnets:latest   # without compose
 ```
 
 There is no CI workflow yet; `npm run check` is the gate. Any UI or visual change must actually be exercised in a
-browser (not just unit-tested) and screenshots inspected.
+browser (not just unit-tested) and screenshots inspected. The container is verified with
+`docker compose up -d --build` plus the curl header checks and the browser load listed in ADR-0006 (tests are not
+run inside the image build).
 
 ## Where new things go
 
@@ -182,6 +199,7 @@ browser (not just unit-tested) and screenshots inspected.
 | Physics modelling choice / numerical limit | `docs/physics.md` (measured numbers, date) |
 | Decision that hardens | `docs/decisions/NNNN-short-name.md` + link from `PLAN.md` |
 | Dependency / ported code | `docs/THIRD-PARTY.md` |
+| Serving / container config | `Dockerfile`, `nginx.conf`, `docker-compose.yml`; why in ADR-0006; header checks in its Verification section |
 
 ## Definition of done
 
@@ -194,6 +212,9 @@ browser (not just unit-tested) and screenshots inspected.
 - [ ] `PLAN.md` status and any affected docs updated in the same commit.
 - [ ] No new runtime network calls, no `any` in `src/sim/`, no three.js imports outside `src/viewer` and
       `src/ui` (architecture test).
+- [ ] If `Dockerfile`, `nginx.conf`, `docker-compose.yml` or the build inputs changed: `docker compose up -d --build`
+      serves the app on <http://localhost:5180> with the cache/CSP headers intact and no `securitypolicyviolation`
+      events in the browser console.
 
 ## This machine
 
@@ -206,3 +227,5 @@ browser (not just unit-tested) and screenshots inspected.
 - Verification in a browser is done with the Hermes browser tool against the Vite dev server; screenshots are
   inspected directly.
 - Working notes are dated; owner decisions carry the date they were made (e.g. "Joel, 2026-12-22").
+- Docker 28.1.1 (linux/x86_64) is installed. Host port 8080 is taken by the `Meshtastic-Web` container, so compose
+  maps host 5180 → container 8080 (`FING_MAGNETS_PORT` overrides). `npm run dev` on 5173 stays the development loop.

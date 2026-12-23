@@ -37,6 +37,15 @@ BSD-3-Clause requires keeping the copyright notice and license text with redistr
 <https://github.com/magpylib/magpylib/blob/main/LICENSE>. No other Magpylib code (Python, object model, tests) is
 used.
 
+## Container base images
+
+| Image | Used for | License |
+| --- | --- | --- |
+| `node:24-alpine` (Docker Official Image) | **build stage only** — not present in the runtime image | Node.js MIT; Alpine Linux and its bundled packages under their own OSS licenses |
+| `nginxinc/nginx-unprivileged:stable-alpine` | runtime: nginx 1.30 serving `dist/` on :8080 as a non-root user | nginx BSD-2-Clause; the unprivileged image definitions Apache-2.0; Alpine base as above |
+
+Both are pulled at image build time only; the running container makes no outbound network calls.
+
 ## References used for formulas and methods
 
 - **Magpylib** — closed-form fields for uniformly magnetised cuboids, cylinders, spheres, loops, polylines and
